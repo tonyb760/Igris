@@ -377,6 +377,15 @@ Presets, skills, memory, agents and evals are documented in `docs/` (framework r
 
 ---
 
+## Code signing policy
+
+**Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+
+- Committers and reviewers: [Tony (@tonyb760)](https://github.com/tonyb760)
+- Approvers: [Tony (@tonyb760)](https://github.com/tonyb760)
+- Privacy: See [Privacy and security](#privacy-and-security) and [Telemetry and analytics](docs/telemetry.md). Igris does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it; external usage analytics are disabled.
+- See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the full signing policy, scope, and verification process. Until SignPath approval, release installers are unsigned and the release notes say so.
+
 ## Credits and license
 
 - 🙏 **[Credits](NOTICE)** — upstream projects, authors, voice models and bundled assets.

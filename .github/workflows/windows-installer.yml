@@ -1,0 +1,133 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Installer version (x.y.z); defaults to the pushed tag without a leading v"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+      SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        shell: bash
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        shell: bash
+        run: npm run build
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Resolve installer version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.Trim() } else { $env:REF_NAME.TrimStart('v') }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid installer version: $version" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+
+      - name: Build unsigned installer
+        id: build
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          .\scripts\install\build_installer.ps1 -Version $env:VERSION
+          $exe = "dist\IgrisSetup.exe"
+          if (-not (Test-Path $exe)) { throw "Installer was not built" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$hash"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Unsigned IgrisSetup.exe SHA-256: $hash"
+
+      - name: Upload unsigned installer
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: igris-installer-unsigned-${{ steps.version.outputs.version }}
+          path: dist/IgrisSetup.exe
+          archive: false
+          if-no-files-found: error
+
+      # Signing is enabled only after SignPath Foundation approval and when the
+      # repository variables/secrets below are configured (see docs/development/release-checklist.md):
+      #   vars: SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+      #         SIGNPATH_SIGNING_POLICY_SLUG, SIGNPATH_ARTIFACT_CONFIGURATION_SLUG
+      #   secret: SIGNPATH_API_TOKEN
+      - name: Submit installer to SignPath
+        id: sign
+        if: ${{ env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORGANIZATION_ID != '' && env.SIGNPATH_PROJECT_SLUG != '' && env.SIGNPATH_SIGNING_POLICY_SLUG != '' && env.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed
+          skip-decompress: true
+
+      - name: Verify signed installer
+        if: ${{ steps.sign.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed -Recurse -Filter IgrisSetup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $signed) { throw "SignPath did not return IgrisSetup.exe" }
+          Copy-Item -Path $signed.FullName -Destination dist\IgrisSetup.exe -Force
+          $sig = Get-AuthenticodeSignature dist\IgrisSetup.exe
+          if ($sig.Status -ne 'Valid') { throw "Signed installer verification failed: $($sig.Status)" }
+          $hash = (Get-FileHash dist\IgrisSetup.exe -Algorithm SHA256).Hash
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Signed by: $($sig.SignerCertificate.Subject)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Signed IgrisSetup.exe SHA-256: $hash"
+
+      - name: Upload signed installer
+        if: ${{ steps.sign.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: igris-installer-signed-${{ steps.version.outputs.version }}
+          path: dist/IgrisSetup.exe
+          archive: false
+          if-no-files-found: error

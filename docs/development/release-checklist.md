@@ -19,8 +19,9 @@ Igris v1 release builds target **Windows 10/11 x64**. Linux and macOS are coming
 
 - The installer passes its version to `uv sync` via `SETUPTOOLS_SCM_PRETEND_VERSION`, so installed copies report the tagged version (not `0.0.0+unknown`).
 - Verify `dist\IgrisSetup.exe`: file size, ProductVersion, and SHA-256.
-- To Authenticode-sign the installer, install a trusted code-signing certificate in `Cert:\CurrentUser\My` (or `LocalMachine\My`) and pass its thumbprint: `.\scripts\install\build_installer.ps1 -Version 1.0.2 -CertificateThumbprint <sha1>` (requires `signtool.exe` from the Windows SDK and internet access for the timestamp server).
-- If no trusted certificate is available, the installer is **unsigned** (`NotSigned`); state this clearly in the release notes along with the SHA-256 and SmartScreen guidance.
+- **SignPath Foundation signing:** `.github/workflows/windows-installer.yml` builds `IgrisSetup.exe` on a GitHub-hosted Windows runner and, once the SignPath Foundation application is approved, submits it to SignPath for manual approval and signing. Configure these repository variables and secret before relying on it: `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`, `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, and the secret `SIGNPATH_API_TOKEN`. The SignPath artifact configuration should target the PE file `IgrisSetup.exe` with product name `Igris` and a version matching the release tag.
+- **Local certificate signing:** alternatively, install a trusted code-signing certificate in `Cert:\CurrentUser\My` (or `LocalMachine\My`) and pass its thumbprint: `.\scripts\install\build_installer.ps1 -Version 1.0.2 -CertificateThumbprint <sha1>` (requires `signtool.exe` from the Windows SDK and internet access for the timestamp server).
+- If no trusted certificate or SignPath signing is available, the installer is **unsigned** (`NotSigned`); state this clearly in the release notes along with the SHA-256 and SmartScreen guidance.
 
 ## Manual smoke test on a clean Windows profile/VM
 

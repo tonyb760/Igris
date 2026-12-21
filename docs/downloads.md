@@ -39,6 +39,15 @@ Or build the installer from source (requires Inno Setup 6):
 .\dist\IgrisSetup.exe
 ```
 
+## Code signing policy
+
+**Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+
+- Committers and reviewers: [Tony (@tonyb760)](https://github.com/tonyb760)
+- Approvers: [Tony (@tonyb760)](https://github.com/tonyb760)
+- Privacy: Igris does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it; external usage analytics are disabled. See [Telemetry and analytics](telemetry.md).
+- Full policy: [CODE_SIGNING_POLICY.md](https://github.com/tonyb760/Igris/blob/main/CODE_SIGNING_POLICY.md). Until SignPath approval, release installers are unsigned and the release notes say so.
+
 ## Other platforms
 
 - **Linux:** coming soon — not supported in v1, no installer yet.
