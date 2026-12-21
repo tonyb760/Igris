@@ -172,6 +172,32 @@ def test_a_leading_open_runs_without_the_model(monkeypatch):
     assert calls == [("open_app", {"name": "Notepad"})]
 
 
+def test_user_stop_disarms_talon_and_clears_pill(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['type "a"\ntype "b"\n'])
+
+    class Nudged(_NoStop):
+        def moved(self):
+            self.why = "You moved the mouse, so I stopped."
+            return True
+
+    monkeypatch.setattr(p, "_Stop", Nudged)
+    p.set_on(True)
+    p.STATE.update(step=3, since=100.0, took=12.0)
+    said = list(p.run("t", "type ab", run_tool))
+    assert said == ["You moved the mouse, so I stopped."]
+    assert not p.STATE["on"]
+    assert p.STATE["status"] == ""
+    assert p.STATE["step"] == 0 and p.STATE["took"] == 0.0
+
+
+def test_set_on_resets_stale_badge_state():
+    p.set_on(True)
+    p.STATE.update(status="done", step=4, since=1.0, took=2.5)
+    assert p.set_on(False) == "Talon mode off."
+    assert p.STATE["status"] == ""
+    assert p.STATE["step"] == 0 and p.STATE["took"] == 0.0
+
+
 def test_focus_refusal_stops_promptly(monkeypatch):
     calls, run_tool = _setup(
         monkeypatch,
@@ -240,12 +266,29 @@ def test_pilot_voice_commands_turn_it_on_and_off(monkeypatch):
     )
     assert b._instant("t", "talon mode") == "on"
     assert b._instant("t", "turn on talon mode") == "on"
+    assert b._instant("t", "enable talon mode") == "on"
     assert b._instant("t", "stop talon") == "off"
     assert b._instant("t", "exit talon mode") == "off"
+    assert b._instant("t", "turn talon off") == "off"
+    assert b._instant("t", "talon mode off") == "off"
+    assert b._instant("t", "turn off talon mode") == "off"
+    assert b._instant("t", "disable talon") == "off"
     # Legacy "pilot" commands stay as hidden aliases.
     assert b._instant("t", "pilot mode") == "on"
     assert b._instant("t", "stop pilot") == "off"
-    assert seen == [True, True, False, False, True, False]
+    assert seen == [
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+        False,
+    ]
 
 
 def test_pilot_needs_desktop_control(monkeypatch):

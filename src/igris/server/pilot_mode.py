@@ -176,7 +176,14 @@ def _cursor_pos() -> tuple[int, int]:
 
 
 def set_on(on: bool) -> str:
-    STATE.update(on=on, at=time.time(), status="ready" if on else "")
+    STATE.update(
+        on=on,
+        at=time.time(),
+        status="ready" if on else "",
+        step=0,
+        since=0.0,
+        took=0.0,
+    )
     if on:
         return (
             "Talon mode on. Tell me what to do on your PC. Press Esc twice to stop me."
@@ -377,7 +384,8 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         yield "I'm already driving. Press Esc twice to stop me first."
         return
     stop = _Stop()
-    STATE.update(step=0, since=time.time(), took=0.0)
+    started = time.time()
+    STATE.update(step=0, since=started, took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
     if hasattr(desktop_control, "CURSOR"):  # the floating cursor starts at the pointer
         from igris import pilot_cursor
@@ -498,7 +506,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                     opened = _opened_name(a["text"])
                     break  # look at the new screen before going on
             if stop.why:
-                yield finish(stop.why, "stopped")
+                message = finish(stop.why, "stopped")
+                set_on(False)  # an explicit stop disarms Talon and hides its pill
+                yield message
                 return
             if not acted:  # the model wrote no command: say so, never a bare "Done."
                 last = done_lines[-1].split(" -> ", 1)[-1] if done_lines else ""
@@ -523,8 +533,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     finally:
         desktop_control.GLIDE = False
         stop.close()
-        STATE["at"] = time.time()  # the idle clock starts after the run
-        STATE["took"] = STATE["at"] - STATE["since"]
+        if STATE["on"]:  # still armed: the idle clock starts after the run
+            STATE["at"] = time.time()
+            STATE["took"] = STATE["at"] - started
         _RUN.release()
 
 

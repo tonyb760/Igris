@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { Brain, Crosshair, Eye, Gauge, History, MessageSquare, Mic, MicOff, Power, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
-import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
+import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type HistoryEntry, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -322,6 +322,7 @@ export function IgrisPage() {
   const pilotRef = useRef('');
   pilotRef.current = pilot;
   const pilotSeq = useRef(0); // invalidates stale /events replies around a toggle
+  const pilotBusy = useRef(false); // one toggle request at a time (no double-click flip-flop)
   const pilotMicTried = useRef(false);
   const visionRef = useRef(false);
   visionRef.current = vision;
@@ -365,6 +366,10 @@ export function IgrisPage() {
     return () => window.clearInterval(id);
   }, []);
   const [log, setLog] = useState<Line[]>([]);
+  const seenHistoryRef = useRef<Set<string>>(new Set());
+  const rememberHistory = useCallback((entries: HistoryEntry[]) => {
+    for (const e of entries) seenHistoryRef.current.add(e.id);
+  }, []);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
   const [phoneLink, setPhoneLink] = useState<PhoneLink>(loadLink);
@@ -373,18 +378,45 @@ export function IgrisPage() {
     const ok = await checkLink();
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
     // Shared chat: show where you left off (on the PC or the phone), and remember it.
-    const past = await fetchHistory();
+    const past = await fetchHistory(60);
+    rememberHistory(past);
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'igris' ? 'assistant' : 'user', content: e.text }));
-  }, []);
+  }, [rememberHistory]);
   useEffect(() => {
     void relink();
     if (!onPhone()) return;
     const id = setInterval(() => void checkLink().then((ok) => setLinkState(ok ? 'synced' : 'standalone')), 15000);
     return () => clearInterval(id);
   }, [relink]);
+  useEffect(() => {
+    // Pick up turns spoken to the desktop app/tray while the HUD is open.
+    if (onPhone()) return;
+    let cancelled = false;
+    const sync = async () => {
+      const past = await fetchHistory(60);
+      if (cancelled) return;
+      const fresh = past.filter((e) => !seenHistoryRef.current.has(e.id));
+      if (!fresh.length) return;
+      rememberHistory(fresh);
+      setLog((l) => [
+        ...l.slice(-200),
+        ...fresh.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined })),
+      ]);
+      historyRef.current.push(
+        ...fresh.map((e) => ({ role: e.role === 'igris' ? 'assistant' : 'user', content: e.text })),
+      );
+    };
+    const id = window.setInterval(() => {
+      if (!document.hidden) void sync();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [rememberHistory]);
   const [draft, setDraft] = useState('');
   // Owner lock: when on, only this window can change or restart Igris.
   const [locked, setLocked] = useState(() => !!localStorage.getItem('igris.owner'));
@@ -1063,14 +1095,14 @@ export function IgrisPage() {
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
       historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-      if (full) void logTurn(text, cleanForSpeech(full, s.creator)); // PC and phone share it
+      if (full) void logTurn(text, cleanForSpeech(full, s.creator), rememberHistory); // PC and phone share it
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
       resume();
     },
-    [go, orbBeat, playBrowser, playKokoro, resume, say],
+    [go, orbBeat, playBrowser, playKokoro, rememberHistory, resume, say],
   );
 
   /** Speak a server event (fired reminder, morning brief) without asking the model. */
@@ -1099,7 +1131,9 @@ export function IgrisPage() {
   );
 
   const togglePilot = () => {
+    if (pilotBusy.current) return;
     const on = !pilotRef.current;
+    pilotBusy.current = true;
     pilotSeq.current += 1; // ignore polls that started before this switch
     fetch(`${hub()}/v1/igris/pilot?on=${on}`, { method: 'POST', headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -1114,6 +1148,9 @@ export function IgrisPage() {
       })
       .catch(() => {
         pilotSeq.current += 1;
+      })
+      .finally(() => {
+        pilotBusy.current = false;
       });
   };
 
@@ -1798,6 +1835,16 @@ export function IgrisPage() {
           <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
         </div>
+        {!onPhone() && !pilot && (
+          <button
+            className="jv-icon"
+            onClick={togglePilot}
+            aria-label="Talon mode"
+            title="Talon mode: tell Igris what to do and it drives your mouse and keyboard. Press Esc twice to stop it."
+          >
+            <Crosshair size={18} />
+          </button>
+        )}
         <button
           className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
           onClick={() => setVision((v) => !v)}
@@ -1899,16 +1946,16 @@ export function IgrisPage() {
               <span className="jv-dot" />
               {statusText}
             </div>
-            {!onPhone() && (
+            {!onPhone() && pilot && (
               <button
                 type="button"
-                className={`ig-mode-pill ${pilot ? 'on' : ''}`}
+                className="ig-mode-pill on"
                 onClick={togglePilot}
-                aria-pressed={!!pilot}
+                aria-pressed
                 title="Talon mode: tell Igris what to do and it drives your mouse and keyboard. Press Esc twice to stop it."
               >
                 <Crosshair size={13} aria-hidden />
-                {pilot ? `Talon · ${pilot.slice(0, 28)}` : 'Talon mode'}
+                {`Talon · ${pilot.slice(0, 28)}`}
               </button>
             )}
           </div>

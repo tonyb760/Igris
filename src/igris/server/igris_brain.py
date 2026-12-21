@@ -1481,16 +1481,21 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
     ),
     (
         re.compile(
-            r"(please )?(exit|close|stop|end|leave|turn off|switch off|quit) "
-            r"(the )?(?:talon|pilot)( mode)?( please)?[.!]?",
+            r"(please )?(?:"
+            r"(?:exit|close|stop|end|leave|quit|disable|deactivate|cancel) "
+            r"(?:the )?(?:talon|pilot)(?: mode)?"
+            r"|(?:turn|switch|shut) off (?:the )?(?:talon|pilot)(?: mode)?"
+            r"|(?:turn|switch|shut) (?:the )?(?:talon|pilot)(?: mode)? off"
+            r"|(?:talon|pilot)(?: mode)? off"
+            r")( please)?[.!]?",
             re.I,
         ),
         lambda m: _pilot(False),
     ),
     (
         re.compile(
-            r"(please )?((open|start|turn on|switch to|go to|enter) )?(the )?"
-            r"(?:talon|pilot) mode( on)?( please)?[.!]?",
+            r"(please )?((open|start|turn on|switch to|go to|enter|enable|activate) )?"
+            r"(the )?(?:talon|pilot) mode( on)?( please)?[.!]?",
             re.I,
         ),
         lambda m: _pilot(True),

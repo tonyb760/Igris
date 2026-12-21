@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import webbrowser
 from pathlib import Path
 from urllib.parse import urlparse
@@ -417,17 +418,45 @@ def stop_server() -> None:
     import psutil
 
     port = int(API.rsplit(":", 1)[1])
+    pids: set[int] = set()
     for c in psutil.net_connections("tcp"):
         if c.laddr and c.laddr.port == port and c.status == "LISTEN" and c.pid:
+            pids.add(c.pid)
+    # Also stop the registered daemon PID: if its listening socket died (e.g.
+    # after a Windows lock), the process can stay alive and block the next server
+    # with "Another server is already registered".
+    try:
+        pids.add(int((HOME_DIR / "server.pid").read_text(encoding="utf-8").strip()))
+    except (OSError, ValueError):
+        pass
+    procs = []
+    for pid in pids:
+        try:
+            proc = psutil.Process(pid)
+            if "igris.cli" not in " ".join(proc.cmdline()):  # never another app's
+                continue
+            procs.extend(
+                parent
+                for parent in proc.parents()  # the venv launcher above it
+                if "igris.cli" in " ".join(parent.cmdline())
+            )
+            procs.extend(proc.children(recursive=True))  # e.g. a self-dev agent
+            procs.append(proc)
+        except psutil.Error:
+            pass
+    unique = {}
+    for proc in procs:
+        unique.setdefault(proc.pid, proc)
+    for proc in unique.values():
+        try:
+            proc.terminate()
+        except psutil.Error:
+            pass
+    if unique:
+        _gone, alive = psutil.wait_procs(list(unique.values()), timeout=2.0)
+        for proc in alive:
             try:
-                proc = psutil.Process(c.pid)
-                if "igris.cli" in " ".join(proc.cmdline()):  # never another app's
-                    for parent in proc.parents():  # the venv launcher above it
-                        if "igris.cli" in " ".join(parent.cmdline()):
-                            parent.terminate()
-                    for child in proc.children(recursive=True):  # e.g. a self-dev agent
-                        child.terminate()
-                    proc.terminate()
+                proc.kill()
             except psutil.Error:
                 pass
 
@@ -691,8 +720,41 @@ class Brain:
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
         # History goes back to the cloud, so it keeps "my creator" (no name).
-        self.history.append({"role": "assistant", "content": full.strip()})
+        reply = full.strip()
+        self.history.append({"role": "assistant", "content": reply})
+        self._save_history(text, reply)
         return full
+
+    @staticmethod
+    def _save_history(user_text: str, reply_text: str) -> None:
+        """Store a desktop-mic turn in shared history for the HUD transcript/phone."""
+        if not reply_text.strip():
+            return
+        ts = time.time()
+        entries = [
+            {
+                "id": f"pc-{uuid.uuid4()}",
+                "ts": ts,
+                "role": "user",
+                "text": user_text[:4000],
+                "from": "pc",
+            },
+            {
+                "id": f"pc-{uuid.uuid4()}",
+                "ts": ts + 0.001,
+                "role": "igris",
+                "text": reply_text[:4000],
+                "from": "pc",
+            },
+        ]
+        try:
+            r = httpx.post(
+                f"{API}/v1/igris/history", json={"entries": entries}, timeout=5
+            )
+            if r.status_code >= 400:
+                log.warning("Voice history save failed: HTTP %s", r.status_code)
+        except Exception as exc:
+            log.warning("Voice history save failed: %s", exc)
 
 
 # -- ears ------------------------------------------------------------------------------------
@@ -1312,6 +1374,7 @@ class Widget:
         if bool(status) != self.pill_shown:
             (self.pill.deiconify if status else self.pill.withdraw)()
             self.pill_shown = bool(status)
+            self.pill_last = ()  # redraw fresh next time Talon is switched on
         if not status:
             return
         working = pilot_pill.mood(status) == "busy" and status != "ready"
@@ -1583,7 +1646,7 @@ class IgrisApp:
                         if self.icon is not None:
                             self.icon.notify(ev["text"][:250], "Igris")
             except Exception:
-                pass
+                self.pilot = ""  # server unreachable: never leave Talon's pill stuck on screen
             # the float and Talon's pill follow quickly; 1 s also makes Exit react fast
             time.sleep(1)
 

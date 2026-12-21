@@ -103,7 +103,11 @@ async function flushQueue(): Promise<void> {
 }
 
 /** Store one exchange in the shared history (or queue it until the PC is back). */
-export async function logTurn(user: string, reply: string): Promise<void> {
+export async function logTurn(
+  user: string,
+  reply: string,
+  onEntries?: (entries: HistoryEntry[]) => void,
+): Promise<void> {
   const ts = Date.now() / 1000;
   const from = onPhone() ? 'phone' : 'pc';
   const id = () => `${from}-${crypto.randomUUID()}`;
@@ -111,6 +115,7 @@ export async function logTurn(user: string, reply: string): Promise<void> {
     { id: id(), ts, role: 'user', text: user, from },
     { id: id(), ts: ts + 0.001, role: 'igris', text: reply, from },
   ];
+  onEntries?.(entries);
   if (isSynced() && (await postHistory(entries, authHeaders()))) return;
   if (onPhone()) localStorage.setItem(QUEUE, JSON.stringify([...readQueue(), ...entries].slice(-400)));
 }
