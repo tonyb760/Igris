@@ -2424,6 +2424,7 @@ def igris_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespons
 
 class _SpeakRequest(BaseModel):
     text: str = Field(max_length=1500)
+    voice: str = Field(default="", max_length=80)
 
 
 @igris_router.post("/v1/igris/speak")
@@ -2432,8 +2433,13 @@ def igris_speak(req: _SpeakRequest, request: Request) -> Response:
     _check(request, json_body=True)
     from igris import igris_voice
 
+    voice = req.voice.strip()
+    if voice and not re.fullmatch(
+        r"[A-Za-z]{2,3}-[A-Za-z]{2,3}-[A-Za-z0-9]+Neural", voice
+    ):
+        raise HTTPException(status_code=400, detail="Unknown voice")
     try:
-        audio, sr = igris_voice.synth(req.text)
+        audio, sr = igris_voice.synth(req.text, voice or None)
     except Exception as exc:
         logger.warning("Igris voice failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="voice unavailable") from exc

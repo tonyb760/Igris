@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { Brain, Crosshair, Eye, Gauge, History, Keyboard, MessageSquare, Mic, MicOff, Power, Send, Settings2, Square, X } from 'lucide-react';
+import { Brain, Crosshair, Eye, Gauge, History, Keyboard, MessageSquare, Mic, MicOff, Play, Power, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type HistoryEntry, type PhoneLink } from '../lib/phone';
 import { talonCommand } from '../lib/talonCommand';
@@ -41,14 +41,36 @@ const ACCENTS = {
 type Accent = keyof typeof ACCENTS;
 
 const KOKORO_VOICES = [
-  ['bm_george', 'George — British male'],
-  ['bm_lewis', 'Lewis — British male'],
+  ['af_heart', 'Heart — American female (best)'],
+  ['af_bella', 'Bella — American female'],
+  ['af_nicole', 'Nicole — American female'],
+  ['af_sarah', 'Sarah — American female'],
   ['bf_emma', 'Emma — British female'],
   ['bf_isabella', 'Isabella — British female'],
-  ['am_adam', 'Adam — American male'],
+  ['am_fenrir', 'Fenrir — American male'],
   ['am_michael', 'Michael — American male'],
-  ['af_heart', 'Heart — American female'],
-  ['af_bella', 'Bella — American female'],
+  ['am_puck', 'Puck — American male'],
+  ['am_adam', 'Adam — American male (weaker)'],
+  ['bm_george', 'George — British male'],
+  ['bm_fable', 'Fable — British male'],
+  ['bm_lewis', 'Lewis — British male (weaker)'],
+  ['hf_alpha', 'Alpha — Hindi female'],
+  ['hm_omega', 'Omega — Hindi male'],
+] as const;
+
+const IGRIS_VOICES = [
+  ['en-US-ChristopherNeural', 'Christopher — US male (default, deep)'],
+  ['en-US-AndrewNeural', 'Andrew — US male (warm)'],
+  ['en-US-BrianNeural', 'Brian — US male'],
+  ['en-US-GuyNeural', 'Guy — US male (news)'],
+  ['en-US-RogerNeural', 'Roger — US male'],
+  ['en-US-EricNeural', 'Eric — US male'],
+  ['en-GB-OliverNeural', 'Oliver — UK male'],
+  ['en-IN-PrabhatNeural', 'Prabhat — India male'],
+  ['en-US-AvaNeural', 'Ava — US female'],
+  ['en-US-EmmaNeural', 'Emma — US female'],
+  ['en-GB-HollieNeural', 'Hollie — UK female'],
+  ['en-IN-NeerjaNeural', 'Neerja — India female'],
 ] as const;
 
 type Settings = {
@@ -59,6 +81,7 @@ type Settings = {
   engine: 'igris' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
+  igrisVoice: string; // Edge neural voice for the Igris engine
   rate: number;
   model: 'igris-free' | 'qwen3.5:2b';
   replyStyle: 'short' | 'detailed';
@@ -80,6 +103,7 @@ const DEFAULTS: Settings = {
   engine: 'igris',
   browserVoice: '',
   kokoroVoice: 'bm_george',
+  igrisVoice: 'en-US-ChristopherNeural',
   rate: 1.05,
   model: 'igris-free',
   replyStyle: 'short',
@@ -167,6 +191,7 @@ function loadSettings(): Settings {
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     if (!['off', '5', '10', '30'].includes(saved.hideReply)) delete saved.hideReply;
     if (typeof saved.mic !== 'string') delete saved.mic;
+    if (!IGRIS_VOICES.some(([id]) => id === saved.igrisVoice)) delete saved.igrisVoice;
     if (typeof saved.pauseMs !== 'number' || saved.pauseMs < 3000 || saved.pauseMs > 5000) saved.pauseMs = 3500;
     return { ...DEFAULTS, ...saved };
   } catch {
@@ -254,11 +279,11 @@ async function* streamTokens(url: string, body: object, signal: AbortSignal, hea
 }
 
 /** Igris's voice from the local server (deep neural voice + metallic effect). */
-async function igrisSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
+async function igrisSpeech(text: string, signal?: AbortSignal, voice?: string): Promise<Blob> {
   const r = await fetch(hub() + '/v1/igris/speak', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ text: text.slice(0, 1500) }),
+    body: JSON.stringify({ text: text.slice(0, 1500), voice: voice || undefined }),
     signal,
   });
   if (!r.ok) throw new Error(`voice ${r.status}`);
@@ -282,6 +307,10 @@ export function IgrisPage() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const [previewing, setPreviewing] = useState(false);
+  const [previewNote, setPreviewNote] = useState('');
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [showSettings, setShowSettings] = useState(() => new URLSearchParams(window.location.search).has('settings'));
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
   const [exiting, setExiting] = useState(false);
@@ -961,7 +990,7 @@ export function IgrisPage() {
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
             : engine === 'igris'
-              ? igrisSpeech(clean, abort.signal).catch(() => null)
+              ? igrisSpeech(clean, abort.signal, s.igrisVoice).catch(() => null)
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -1138,7 +1167,7 @@ export function IgrisPage() {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'igris'
-            ? igrisSpeech(part)
+            ? igrisSpeech(part, undefined, s.igrisVoice)
             : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
           if (blob) await playKokoro(blob, runId);
           else await playBrowser(part, runId);
@@ -1149,6 +1178,80 @@ export function IgrisPage() {
     },
     [go, playBrowser, playKokoro, resume, say],
   );
+
+  const stopPreview = useCallback(() => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+    setPreviewing(false);
+  }, []);
+
+  useEffect(() => () => stopPreview(), [stopPreview]);
+
+  const previewVoice = async () => {
+    interrupt();
+    stopPreview();
+    const s = settingsRef.current;
+    const sample =
+      s.lang === 'hi-IN' && (s.engine !== 'kokoro' || s.kokoroVoice.startsWith('h'))
+        ? 'नमस्ते सर। यह मेरी आवाज़ का एक छोटा नमूना है।'
+        : 'Good evening, sir. This is how I sound.';
+    const ctrl = new AbortController();
+    previewAbortRef.current = ctrl;
+    setPreviewing(true);
+    setPreviewNote('');
+    try {
+      if (s.engine === 'browser') {
+        if (onPhone()) {
+          await speakNative(sample, s.lang);
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          const u = new SpeechSynthesisUtterance(sample);
+          const v = pickBrowserVoice(s.browserVoice);
+          if (v) u.voice = v;
+          u.lang = s.lang;
+          u.rate = s.rate;
+          u.onend = u.onerror = () => resolve();
+          speechSynthesis.speak(u);
+        });
+        return;
+      }
+      const blob =
+        s.engine === 'kokoro'
+          ? await synthesizeSpeech(sample, {
+              voiceId: s.kokoroVoice,
+              speed: s.rate,
+              signal: ctrl.signal,
+            })
+          : await igrisSpeech(sample, ctrl.signal, s.igrisVoice);
+      if (ctrl.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      try {
+        const audio = new Audio(url);
+        previewAudioRef.current = audio;
+        await new Promise<void>((resolve, reject) => {
+          audio.onended = () => resolve();
+          audio.onerror = () => reject(new Error('Audio playback failed'));
+          void audio.play().catch(reject);
+        });
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') {
+        setPreviewNote(`Preview failed: ${(e as Error)?.message || e}`);
+      }
+    } finally {
+      previewAudioRef.current = null;
+      if (previewAbortRef.current === ctrl) previewAbortRef.current = null;
+      setPreviewing(false);
+    }
+  };
 
   const applyPilot = useCallback(async (on: boolean): Promise<{ on?: boolean; say?: string } | null> => {
     if (pilotBusy.current) return null;
@@ -2174,7 +2277,7 @@ export function IgrisPage() {
                   <dt>Ears</dt>
                   <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
                   <dt>Voice</dt>
-                  <dd>{settings.engine === 'igris' ? 'Igris' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
+                  <dd>{settings.engine === 'igris' ? `Igris · ${IGRIS_VOICES.find(([id]) => id === settings.igrisVoice)?.[1]?.split(' — ')[0] || 'Christopher'}` : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
                   <dt>Uptime</dt>
                   <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
                 </dl>
@@ -2442,9 +2545,9 @@ export function IgrisPage() {
                     ))}
                 </select>
               </label>
-            ) : (
+            ) : settings.engine === 'kokoro' ? (
               <label>
-                Voice
+                Voice (Kokoro, local)
                 <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
                   {KOKORO_VOICES.map(([id, name]) => (
                     <option key={id} value={id}>
@@ -2453,7 +2556,37 @@ export function IgrisPage() {
                   ))}
                 </select>
               </label>
+            ) : (
+              <label>
+                Voice (Igris, Edge neural)
+                <select value={settings.igrisVoice} onChange={(e) => update({ igrisVoice: e.target.value })}>
+                  {IGRIS_VOICES.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
+
+            <div className="ig-voice-preview">
+              <button
+                type="button"
+                className="ig-btn"
+                onClick={() => (previewing ? stopPreview() : void previewVoice())}
+              >
+                {previewing ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}
+                {previewing ? 'Stop preview' : 'Preview voice'}
+              </button>
+              <span className="ig-voice-note" role="status">
+                {previewNote ||
+                  (settings.engine === 'igris'
+                    ? 'Edge neural voice with metallic effect · needs internet'
+                    : settings.engine === 'kokoro'
+                      ? 'Local Kokoro voice · first preview may take a few seconds'
+                      : 'Uses your browser/Edge neural voices')}
+              </span>
+            </div>
 
             <label>
               Speaking speed <output>{settings.rate.toFixed(2)}×</output>
@@ -3042,6 +3175,9 @@ input[type=date].ig-field{color-scheme:dark}
 .ig-btn:disabled{opacity:.45;cursor:default}
 .ig-btn-ghost{border-color:var(--line);background:rgba(255,255,255,.035);color:var(--sub)}
 .ig-btn-ghost:hover:not(:disabled){background:rgba(255,255,255,.08)}
+.ig-voice-preview{display:flex;align-items:center;gap:10px;margin:8px 0 2px;flex-wrap:wrap}
+.ig-voice-preview .ig-btn{flex:none}
+.ig-voice-note{font-size:11px;color:var(--muted);line-height:1.35}
 .ig-mini-btn{display:inline-grid;place-items:center;width:24px;height:24px;margin-left:6px;padding:0;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03);color:var(--muted);cursor:pointer}
 .ig-mini-btn:hover{color:var(--text);background:rgba(255,255,255,.08)}
 .ig-x{display:inline-grid;place-items:center;width:24px;height:24px;flex:none;padding:0;border:0;border-radius:8px;background:none;color:var(--muted);font-size:17px;line-height:1;cursor:pointer}
