@@ -9,7 +9,7 @@ Igris v1 release builds target **Windows 10/11 x64**. Linux and macOS are coming
 - [ ] Secret scan over the full git history is clean; no `.env`, `cloud-keys.env`, API keys, or personal data tracked.
 - [ ] `LICENSE` and `NOTICE` attribution are intact; README platform matrix is accurate (Windows supported; Linux/macOS coming soon; Freefall post-v1).
 - [ ] `SECURITY.md` is present and GitHub private vulnerability reporting is enabled for the public repo.
-- [ ] Version tag is created on the release commit, e.g. `v1.0.1`, and pushed.
+- [ ] Version tag is created on the release commit, e.g. `v1.0.2`, and pushed.
 
 ## Build the Windows installer
 

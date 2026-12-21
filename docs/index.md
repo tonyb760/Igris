@@ -16,7 +16,7 @@ Igris is a local-first **Windows 10/11** AI voice assistant: an Aurora orb and H
 
 ## Install Igris v1 (Windows)
 
-1. Download **`IgrisSetup.exe`** from [GitHub Releases](https://github.com/tonyb760/Igris/releases/latest). The current v1.0.1 installer is unsigned, so Windows SmartScreen may warn ("More info" → "Run anyway"); verify the SHA-256 in the release notes.
+1. Download **`IgrisSetup.exe`** from [GitHub Releases](https://github.com/tonyb760/Igris/releases/latest). The current release installer is unsigned, so Windows SmartScreen may warn ("More info" → "Run anyway"); verify the SHA-256 in the release notes.
 2. Or install from source:
 
    ```powershell

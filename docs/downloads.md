@@ -14,7 +14,7 @@ Download **`IgrisSetup.exe`** from the [latest GitHub Release](https://github.co
 | Item | Details |
 |---|---|
 | File | `IgrisSetup.exe` (Inno Setup, per-user install under `%LOCALAPPDATA%\Programs\Igris`) |
-| Version | v1.0.1 at release; the app reports the installed version under Settings / `igris --version` |
+| Version | See [GitHub Releases](https://github.com/tonyb760/Igris/releases/latest) for the current version; the app reports the installed version under Settings / `igris --version` |
 | Platform | Windows 10/11 x64 |
 | Signing | **Unsigned** — Windows SmartScreen may warn ("Windows protected your PC" → **More info** → **Run anyway**) |
 | Integrity | Compare your download with the SHA-256 published in the release notes |
