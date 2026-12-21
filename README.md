@@ -101,7 +101,7 @@ HUD screenshots below use sample data (the AI Models example shows a real signed
 
 ## Quick start
 
-You need **Windows 10/11** and a microphone (the HUD also accepts typed messages). The Windows installer bundles the built HUD and installs [uv](https://docs.astral.sh/uv/getting-started/installation/) automatically if it is missing; [Node.js 24+](https://nodejs.org) is only needed for source installs/HUD development. Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
+You need **Windows 10/11** and a microphone (the HUD also accepts typed messages). For voice, a **wired headset or USB microphone is recommended**; many modern built-in laptop microphones work well in a quiet room, while Bluetooth/array mics can pick up more echo and room noise. The Windows installer bundles the built HUD and installs [uv](https://docs.astral.sh/uv/getting-started/installation/) automatically if it is missing; [Node.js 24+](https://nodejs.org) is only needed for source installs/HUD development. Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
 
 ```powershell
 git clone https://github.com/tonyb760/Igris.git
@@ -137,7 +137,7 @@ On first start Igris asks you to read three short sentences to learn your voice.
 | [Node.js](https://nodejs.org) 24+ (npm 11.19+) | HUD frontend; needed for source installs and HUD development. The Windows installer bundles the built HUD and runs without Node.js |
 | [Rust](https://rustup.rs) + MSVC Build Tools | Only for the native extension (`--group desktop-native`); drop it if you do not have Rust |
 | [Ollama](https://ollama.com/download) | Optional local brain and fallback/vision model; the installer can download Ollama + `qwen3.5:2b` for you |
-| Microphone | For voice (the HUD also accepts typed messages) |
+| Microphone | For voice (the HUD also accepts typed messages). A **wired headset or USB microphone is recommended**; good built-in laptop mics work well in a quiet room, while Bluetooth mics may add echo/noise |
 
 ### How it fits together
 
@@ -203,7 +203,7 @@ Then open **http://localhost:5173/igris**.
 
 | Symptom | Fix |
 |---|---|
-| Wake word doesn't react | A HUD tab is listening (see note above), the wrong mic is selected, or Whisper misheard the name. Check `~/.igris/desktop.log` for `Listening on .` / wake lines. You can add Whisper mishearings to `_IGRIS` in `src/igris/igris_desktop.py`. |
+| Wake word doesn't react | A HUD tab is listening (see note above), the wrong mic is selected, or Whisper misheard the name. For best results use a **wired headset or USB microphone** (good built-in laptop mics work in a quiet room); check `~/.igris/desktop.log` for `Listening on .` / wake lines, and try a quieter room or closer mic position. You can add Whisper mishearings to `_IGRIS` in `src/igris/igris_desktop.py`. |
 | "Network error" opening the HUD | Use `http://localhost:5173/igris`, not `127.0.0.1`. |
 | Cloud replies fail / fallback to local model | Check `IGRIS_PROVIDER`, the provider's API key, `IGRIS_BRAIN_MODEL` and the key's workspace/expiry. Logs: `~/.igris/desktop.log` and `~/.igris/desktop-services.log`. |
 | Local Ollama replies are empty or connection refused | Make sure Ollama is running (`ollama serve` or the Ollama tray app), pull the model (`ollama pull qwen3.5:2b`), and check `IGRIS_PROVIDER=ollama` + `IGRIS_BRAIN_MODEL`. Logs: `~/.igris/desktop.log` and `~/.igris/desktop-services.log`. |
