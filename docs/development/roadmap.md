@@ -1,7 +1,7 @@
 # Roadmap
 
 !!! note "Scope"
-    These workstreams cover the underlying framework and developer roadmap. For the Igris v1 Windows release status and platform matrix, see the [README](https://github.com/tonyb760/Igris#readme).
+    These workstreams cover the underlying framework and developer roadmap. For the Igris v1 Windows release status and platform matrix, see the [README](https://github.com/tonyb760/Igris#readme), and for future app possibilities (no dates or commitments) see [ROADMAP.md](https://github.com/tonyb760/Igris/blob/main/ROADMAP.md).
 
 ## Windows v1.x roadmap
 

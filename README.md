@@ -377,6 +377,10 @@ Presets, skills, memory, agents and evals are documented in `docs/` (framework r
 
 ---
 
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for future possibilities and ideas (no dates or commitments), and [docs/development/roadmap.md](docs/development/roadmap.md) for the underlying framework workstreams.
+
 ## Code signing policy
 
 **Current status: Igris release installers are unsigned.** Signing is not enabled yet; published release notes include the installer SHA-256 and SmartScreen guidance.
