@@ -294,21 +294,31 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
     yield from _post(httpx, url, body, headers)
 
 
+STREAM_STALL_S = 12.0  # no model text for this long: end the round and look again
+
+
 def _post(httpx, url: str, body: dict[str, Any], headers: dict[str, str]):  # noqa: ANN001
+    last = time.monotonic()
     with httpx.stream(
         "POST", url, json=body, headers=headers, timeout=httpx.Timeout(60, read=20)
     ) as r:
         r.raise_for_status()  # before any text, so a fallback never repeats a line
         for line in r.iter_lines():
-            if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+            if time.monotonic() - last > STREAM_STALL_S:
+                raise TimeoutError("Talon model stream stalled")
+            if not line.startswith("data:"):
                 continue
-            chunk = json.loads(line[5:])
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                return  # end now even if the provider keeps the connection open
+            chunk = json.loads(payload)
             if chunk.get("model") == "keepalive":
                 continue
             delta = ((chunk.get("choices") or [{}])[0].get("delta") or {}).get(
                 "content"
             )
             if delta:
+                last = time.monotonic()
                 yield delta
 
 
@@ -335,6 +345,8 @@ def _stream_lines(msgs: list[dict[str, Any]], stop: _Stop):  # noqa: ANN201
         try:
             for line in _lines(_stream(msgs)):
                 q.put(("line", line))
+        except TimeoutError:
+            logger.warning("Talon model stream stalled; looking at the screen again")
         except Exception as exc:  # noqa: BLE001 - re-raised in the run loop
             q.put(("error", exc))
         finally:
@@ -470,22 +482,25 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     started = time.time()
     STATE.update(step=0, since=started, took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
-    if hasattr(desktop_control, "CURSOR"):  # the floating cursor starts at the pointer
-        from igris import pilot_cursor
+    try:  # never leak _RUN if cursor setup fails
+        if hasattr(desktop_control, "CURSOR"):  # cursor starts at the pointer
+            from igris import pilot_cursor
 
-        x, y = _cursor_pos()
-        _cursor(
-            x=x,
-            y=y,
-            state="thinking",
-            verb="",
-            label="reading the screen",
-            step=0,
-            typed="",
-            target=None,
-            linger=0.0,
-        )
-        pilot_cursor.start()
+            x, y = _cursor_pos()
+            _cursor(
+                x=x,
+                y=y,
+                state="thinking",
+                verb="",
+                label="reading the screen",
+                step=0,
+                typed="",
+                target=None,
+                linger=0.0,
+            )
+            pilot_cursor.start()
+    except Exception:  # noqa: BLE001 - the cursor is cosmetic, never block Talon
+        logger.warning("Talon cursor setup failed", exc_info=True)
     done_lines: list[str] = []
     opened = ""  # an app Talon just opened: read that window, not whatever is in front
     linger = 2.5  # how long the cursor's last chip stays

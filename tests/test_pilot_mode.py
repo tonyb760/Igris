@@ -3,6 +3,8 @@
 import sys
 import types
 
+import pytest
+
 from igris.server import pilot_mode as p
 
 
@@ -306,6 +308,90 @@ def test_esc_stops_even_while_model_stream_is_blocked(monkeypatch):
     assert said == ["You pressed Esc twice, so I stopped."]
     assert time.time() - started < 2.0
     assert not p.STATE["on"]
+
+
+def test_post_ends_on_done_without_waiting_for_close():
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"click \\"Save\\"\\n"}}]}'
+            yield "data: [DONE]"
+            raise AssertionError("kept reading after [DONE]")
+
+    fake = types.SimpleNamespace(
+        stream=lambda *a, **k: _Resp(), Timeout=lambda *a, **k: None
+    )
+    assert list(p._post(fake, "http://x", {}, {})) == ['click "Save"\n']
+
+
+def test_post_times_out_when_only_keepalives_arrive(monkeypatch):
+    class _Stall:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            while True:
+                yield 'data: {"model": "keepalive"}'
+
+    times = iter([0.0, 0.1, 20.0, 20.1])
+    monkeypatch.setattr(p.time, "monotonic", lambda: next(times, 30.0))
+    fake = types.SimpleNamespace(
+        stream=lambda *a, **k: _Stall(), Timeout=lambda *a, **k: None
+    )
+    with pytest.raises(TimeoutError):
+        list(p._post(fake, "http://x", {}, {}))
+
+
+def test_stream_lines_ends_quietly_on_stall(monkeypatch):
+    class _S:
+        why = ""
+        quiet_until = 0.0
+
+    def stalled(msgs):
+        raise TimeoutError("stalled")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(p, "_stream", stalled)
+    assert list(p._stream_lines([], _S())) == []
+
+
+def test_follow_up_request_works_after_a_run_completes(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        [
+            'open "github.com"\n',
+            'done "Opened github.com."',
+            'type "hi"\n',
+            'done "Typed into Calculator."',
+        ],
+    )
+    p.set_on(True)
+    try:
+        assert list(p.run("t", "show me github", run_tool)) == [
+            "Opened github.com."
+        ]
+        assert list(p.run("t", "type hi", run_tool)) == [
+            "Typed into Calculator."
+        ]
+    finally:
+        p.set_on(False)
+    assert any(
+        name == "desktop_type" and args.get("text") == "hi" for name, args in calls
+    )
 
 
 def test_wait_stops_early_when_stopped():
