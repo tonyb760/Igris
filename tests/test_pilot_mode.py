@@ -361,12 +361,60 @@ def test_stream_lines_ends_quietly_on_stall(monkeypatch):
         why = ""
         quiet_until = 0.0
 
+    class ReadTimeout(Exception):
+        pass
+
     def stalled(msgs):
-        raise TimeoutError("stalled")
+        raise ReadTimeout("The read operation timed out")
         yield ""  # pragma: no cover
 
     monkeypatch.setattr(p, "_stream", stalled)
-    assert list(p._stream_lines([], _S())) == []
+    stop = _S()
+    assert list(p._stream_lines([], stop)) == []
+    assert getattr(stop, "timed_out", False) is True
+
+
+def test_timeout_recovers_on_the_retry_round(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, [])
+    replies = iter(
+        [
+            TimeoutError("stalled"),
+            'type "hi"\n',
+            'done "Typed into Notepad."',
+        ]
+    )
+
+    def fake_stream(msgs):
+        item = next(replies)
+        if isinstance(item, Exception):
+            raise item
+        yield item
+
+    monkeypatch.setattr(p, "_stream", fake_stream)
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "Notepad", "text": ["hi"]}'
+    )
+    said = list(p.run("t", "type hi", run_tool))
+    assert said == ["Typed into Notepad."]
+    assert ("desktop_type", {"text": "hi", "app": "Notepad"}) in calls
+
+
+def test_repeated_stream_timeouts_stop_cleanly(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, [])
+
+    class ReadTimeout(Exception):
+        pass
+
+    def always_timeout(msgs):
+        raise ReadTimeout("The read operation timed out")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(p, "_stream", always_timeout)
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "Notepad", "elements": []}'
+    )
+    said = list(p.run("t", "type hi", run_tool))
+    assert said == ["Talon's model stopped responding, so I stopped. Try again."]
 
 
 def test_follow_up_request_works_after_a_run_completes(monkeypatch):

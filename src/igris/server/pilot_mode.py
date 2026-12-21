@@ -300,7 +300,7 @@ STREAM_STALL_S = 12.0  # no model text for this long: end the round and look aga
 def _post(httpx, url: str, body: dict[str, Any], headers: dict[str, str]):  # noqa: ANN001
     last = time.monotonic()
     with httpx.stream(
-        "POST", url, json=body, headers=headers, timeout=httpx.Timeout(60, read=20)
+        "POST", url, json=body, headers=headers, timeout=httpx.Timeout(60, read=15)
     ) as r:
         r.raise_for_status()  # before any text, so a fallback never repeats a line
         for line in r.iter_lines():
@@ -334,6 +334,14 @@ def _lines(chunks):  # -> Iterator[str]
         yield buf
 
 
+def _is_timeout(exc: BaseException) -> bool:
+    return (
+        isinstance(exc, TimeoutError)
+        or type(exc).__name__.endswith("Timeout")
+        or "timed out" in str(exc).lower()
+    )
+
+
 def _stream_lines(msgs: list[dict[str, Any]], stop: _Stop):  # noqa: ANN201
     """Complete model lines, but keep polling *stop* while the network waits:
     Esc twice stops promptly even if the model has not produced a line yet."""
@@ -345,10 +353,14 @@ def _stream_lines(msgs: list[dict[str, Any]], stop: _Stop):  # noqa: ANN201
         try:
             for line in _lines(_stream(msgs)):
                 q.put(("line", line))
-        except TimeoutError:
-            logger.warning("Talon model stream stalled; looking at the screen again")
         except Exception as exc:  # noqa: BLE001 - re-raised in the run loop
-            q.put(("error", exc))
+            if _is_timeout(exc):
+                setattr(stop, "timed_out", True)
+                logger.warning(
+                    "Talon model stream timed out; looking at the screen again"
+                )
+            else:
+                q.put(("error", exc))
         finally:
             q.put(("end", None))
 
@@ -542,6 +554,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         done_retry = False
         parse_nudged = False
         parse_note = ""
+        stalled_rounds = 0
         for _ in range(ROUNDS):
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
@@ -561,7 +574,10 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             ]
             acted = False
             look_again = False
+            got_line = False
+            stop.timed_out = False
             for line in _stream_lines(msgs, stop):
+                got_line = True
                 step = parse(line)
                 if step is None:
                     continue
@@ -626,6 +642,21 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 return
             if look_again:
                 continue
+            timed_out = bool(getattr(stop, "timed_out", False))
+            stop.timed_out = False
+            if timed_out:
+                stalled_rounds += 1
+                if stalled_rounds >= 2:
+                    yield finish(
+                        "Talon's model stopped responding, so I stopped. "
+                        "Try again.",
+                        "stopped",
+                    )
+                    return
+                if not got_line:
+                    continue  # retry this screen once instead of showing an error
+            elif got_line:
+                stalled_rounds = 0
             if not acted:  # the model wrote no command: say so, never a bare "Done."
                 last = done_lines[-1].split(" -> ", 1)[-1] if done_lines else ""
                 failed = re.match(r"I couldn't|I can't|That isn't", last)
