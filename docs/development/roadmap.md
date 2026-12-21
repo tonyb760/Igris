@@ -3,6 +3,10 @@
 !!! note "Scope"
     These workstreams cover the underlying framework and developer roadmap. For the Igris v1 Windows release status and platform matrix, see the [README](https://github.com/tonyb760/Igris#readme).
 
+## Windows v1.x roadmap
+
+- **Optional Parakeet GPU speech-to-text backend (future, opt-in):** Parakeet is worth adding only as an optional GPU backend for users with NVIDIA GPUs who want the best English accuracy and lowest latency. Keep **faster-whisper** as the cross-hardware default (CPU/int8) and preserve existing wake-word, Meeting Copilot, Voice ID, privacy, and fallback behavior. Design work needed for packaging/runtime choice (NVIDIA NeMo or ONNX/sherpa-onnx), GPU detection, model download/size handling, and graceful fallback to faster-whisper when no supported NVIDIA GPU is available.
+
 ## Current Focus Areas
 
 These are the areas where active development is happening and contributions are most impactful:
