@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { Brain, Crosshair, Eye, Gauge, History, MessageSquare, Mic, MicOff, Power, Send, Settings2, Square, X } from 'lucide-react';
+import { Brain, Crosshair, Eye, Gauge, History, Keyboard, MessageSquare, Mic, MicOff, Power, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type HistoryEntry, type PhoneLink } from '../lib/phone';
+import { talonCommand } from '../lib/talonCommand';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -418,6 +419,11 @@ export function IgrisPage() {
     };
   }, [rememberHistory]);
   const [draft, setDraft] = useState('');
+  const [composerOpen, setComposerOpen] = useState(false);
+  const composerRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (composerOpen) composerRef.current?.focus();
+  }, [composerOpen]);
   // Owner lock: when on, only this window can change or restart Igris.
   const [locked, setLocked] = useState(() => !!localStorage.getItem('igris.owner'));
   const toggleOwner = useCallback((on: boolean) => {
@@ -1130,29 +1136,41 @@ export function IgrisPage() {
     [go, playBrowser, playKokoro, resume, say],
   );
 
-  const togglePilot = () => {
-    if (pilotBusy.current) return;
-    const on = !pilotRef.current;
+  const applyPilot = useCallback(async (on: boolean): Promise<{ on?: boolean; say?: string } | null> => {
+    if (pilotBusy.current) return null;
     pilotBusy.current = true;
     pilotSeq.current += 1; // ignore polls that started before this switch
-    fetch(`${hub()}/v1/igris/pilot?on=${on}`, { method: 'POST', headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        pilotSeq.current += 1; // ignore polls started while the request was in flight
-        if (!d) return;
-        const next = d.on ? 'ready' : '';
-        pilotRef.current = next;
-        setPilot(next);
-        pollRef.current?.();
-        if (d.say) void announce(d.say);
-      })
-      .catch(() => {
-        pilotSeq.current += 1;
-      })
-      .finally(() => {
-        pilotBusy.current = false;
-      });
+    try {
+      const r = await fetch(`${hub()}/v1/igris/pilot?on=${on}`, { method: 'POST', headers: authHeaders() });
+      const d = r.ok ? await r.json() : null;
+      pilotSeq.current += 1; // ignore polls started while the request was in flight
+      if (!d) return null;
+      const next = d.on ? 'ready' : '';
+      pilotRef.current = next;
+      setPilot(next);
+      pollRef.current?.();
+      return d;
+    } catch {
+      pilotSeq.current += 1;
+      return null;
+    } finally {
+      pilotBusy.current = false;
+    }
+  }, []);
+
+  const togglePilot = () => {
+    void applyPilot(!pilotRef.current).then((d) => {
+      if (d?.say) void announce(d.say);
+    });
   };
+
+  const setPilotFromVoice = useCallback(
+    async (on: boolean) => {
+      const d = await applyPilot(on);
+      if (d?.say) await announce(d.say);
+    },
+    [announce, applyPilot],
+  );
 
   // Reminders and the morning brief. While this page is listening it speaks
   // them and the background desktop app keeps its mic off (no double answers).
@@ -1256,9 +1274,14 @@ export function IgrisPage() {
         if (!awake) orbBeat('wakeAt');
         said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
       }
+      const talon = talonCommand(said);
+      if (talon) {
+        await setPilotFromVoice(talon === 'on');
+        return;
+      }
       await respond(said);
     },
-    [interrupt, orbBeat, respond, resume, say],
+    [interrupt, orbBeat, respond, resume, say, setPilotFromVoice],
   );
   heardRef.current = (said) => void handleHeard(said);
   bargeRef.current = () => {
@@ -1492,6 +1515,12 @@ export function IgrisPage() {
       else void micCtl.current.start();
       return;
     }
+    const talon = talonCommand(t);
+    if (talon) {
+      interrupt();
+      void setPilotFromVoice(talon === 'on');
+      return;
+    }
     interrupt();
     void stopRecorder();
     void respond(t);
@@ -1507,6 +1536,7 @@ export function IgrisPage() {
         if (showSettings) setShowSettings(false);
         else if (actions) setActions(null);
         else if (sheet) setSheet(null);
+        else if (composerOpen) setComposerOpen(false);
         else {
           void closeHud();
         }
@@ -1556,7 +1586,7 @@ export function IgrisPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, closeHud, onCore, rightTab, sheet, showSettings]);
+  }, [actions, closeHud, composerOpen, onCore, rightTab, sheet, showSettings]);
 
   const openSystem = () => {
     if (sheet === 'sys' && rightTab === 'system') {
@@ -1835,16 +1865,6 @@ export function IgrisPage() {
           <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
         </div>
-        {!onPhone() && !pilot && (
-          <button
-            className="jv-icon"
-            onClick={togglePilot}
-            aria-label="Talon mode"
-            title="Talon mode: tell Igris what to do and it drives your mouse and keyboard. Press Esc twice to stop it."
-          >
-            <Crosshair size={18} />
-          </button>
-        )}
         <button
           className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
           onClick={() => setVision((v) => !v)}
@@ -1942,20 +1962,33 @@ export function IgrisPage() {
 
         <div className="ig-under">
           <div className="ig-status-line">
+            {!onPhone() && look === 'humanoid' && (
+              <button
+                type="button"
+                className={`ig-under-mic ${listening ? 'on' : ''}`}
+                onClick={onCore}
+                aria-label={listening ? 'Stop listening' : 'Start voice'}
+                aria-pressed={listening}
+                title={listening ? 'Stop listening (Space)' : 'Talk to Igris (Space)'}
+              >
+                {phase === 'speaking' || phase === 'thinking' ? <Square size={12} /> : <Mic size={12} />}
+                <span>{phase === 'speaking' || phase === 'thinking' ? 'Stop' : listening ? 'Listening' : 'Talk'}</span>
+              </button>
+            )}
             <div className="jv-status" role="status">
               <span className="jv-dot" />
               {statusText}
             </div>
-            {!onPhone() && pilot && (
+            {!onPhone() && (
               <button
                 type="button"
-                className="ig-mode-pill on"
+                className={`ig-mode-pill ${pilot ? 'on' : ''}`}
                 onClick={togglePilot}
-                aria-pressed
+                aria-pressed={!!pilot}
                 title="Talon mode: tell Igris what to do and it drives your mouse and keyboard. Press Esc twice to stop it."
               >
                 <Crosshair size={13} aria-hidden />
-                {`Talon · ${pilot.slice(0, 28)}`}
+                {pilot ? `Talon · ${pilot.slice(0, 28)}` : 'Talon mode'}
               </button>
             )}
           </div>
@@ -1983,21 +2016,43 @@ export function IgrisPage() {
         </div>
       )}
 
-      <form className="ig-composer" onSubmit={sendTyped}>
+      {composerOpen ? (
+        <form className="ig-composer" onSubmit={sendTyped}>
+          <button
+            type="button"
+            className={`ig-composer-mic ${listening ? 'on' : ''}`}
+            onClick={onCore}
+            aria-label={listening ? 'Stop listening' : 'Start listening'}
+          >
+            {phase === 'speaking' || phase === 'thinking' ? <Square size={16} /> : listening ? <Mic size={18} /> : <MicOff size={18} />}
+          </button>
+          <label className="sr-only" htmlFor="jv-input">Message Igris</label>
+          <input ref={composerRef} id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message Igris…" autoComplete="off" />
+          <button type="submit" className="ig-send" aria-label="Send" disabled={!draft.trim()}>
+            <Send size={17} />
+          </button>
+          <button
+            type="button"
+            className="ig-composer-close"
+            onClick={() => setComposerOpen(false)}
+            aria-label="Hide text input"
+            title="Hide text input (Esc)"
+          >
+            <X size={16} />
+          </button>
+        </form>
+      ) : (
         <button
           type="button"
-          className={`ig-composer-mic ${listening ? 'on' : ''}`}
-          onClick={onCore}
-          aria-label={listening ? 'Stop listening' : 'Start listening'}
+          className="ig-composer-toggle"
+          onClick={() => setComposerOpen(true)}
+          aria-label="Type a message"
+          title="Type instead of speaking"
         >
-          {phase === 'speaking' || phase === 'thinking' ? <Square size={16} /> : listening ? <Mic size={18} /> : <MicOff size={18} />}
+          <Keyboard size={17} aria-hidden />
+          <span>Type</span>
         </button>
-        <label className="sr-only" htmlFor="jv-input">Message Igris</label>
-        <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message Igris…" autoComplete="off" />
-        <button type="submit" className="ig-send" aria-label="Send" disabled={!draft.trim()}>
-          <Send size={17} />
-        </button>
-      </form>
+      )}
 
       {sheet === 'log' && (
         <>
@@ -2739,6 +2794,10 @@ const CSS = `
 .ig-mode-pill:hover{color:#fff;border-color:color-mix(in srgb,var(--acc) 72%,transparent);background:color-mix(in srgb,var(--acc) 16%,rgba(9,13,28,.72))}
 .ig-mode-pill.on{color:#fff;border-color:color-mix(in srgb,var(--acc) 78%,#fff);background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 62%,#10152b),color-mix(in srgb,var(--acc2) 34%,#10152b));box-shadow:0 0 26px -8px color-mix(in srgb,var(--acc) 72%,transparent)}
 .ig-mode-pill svg{flex:none}
+.ig-under-mic{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;max-width:min(160px,50vw);padding:6px 11px;border:1px solid color-mix(in srgb,var(--acc) 42%,var(--line));border-radius:999px;background:rgba(9,13,28,.56);backdrop-filter:blur(14px);color:var(--sub);font:600 9.5px/1 "Geist Variable",sans-serif;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;flex:none;transition:background .18s,border-color .18s,color .18s,box-shadow .18s}
+.ig-under-mic svg{flex:none}
+.ig-under-mic:hover{color:#fff;border-color:color-mix(in srgb,var(--acc) 72%,transparent);background:color-mix(in srgb,var(--acc) 16%,rgba(9,13,28,.72))}
+.ig-under-mic.on{color:#fff;border-color:transparent;background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc2) 70%,var(--acc)));box-shadow:0 0 22px -8px color-mix(in srgb,var(--acc) 80%,transparent)}
 
 /* ============ captions above composer ============ */
 .ig-captions{position:fixed;z-index:25;left:50%;bottom:100px;transform:translateX(-50%);width:min(780px,calc(100% - 40px));display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;text-align:center;transition:opacity .35s ease,transform .35s ease,visibility 0s linear 0s}
@@ -2757,6 +2816,10 @@ const CSS = `
 .ig-composer-mic.on{background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc2) 70%,var(--acc)));color:#fff;border-color:transparent;box-shadow:0 8px 24px -8px color-mix(in srgb,var(--acc) 80%,transparent)}
 .ig-send{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 88%,#fff 8%),color-mix(in srgb,var(--acc2) 72%,var(--acc)));color:#fff;border-color:transparent}
 .ig-send:disabled{opacity:.35;cursor:default;filter:saturate(.4)}
+.ig-composer-close{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);cursor:pointer;flex:none;transition:background .18s,color .18s}
+.ig-composer-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
+.ig-composer-toggle{position:fixed;z-index:40;left:50%;bottom:24px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:rgba(9,13,28,.62);backdrop-filter:blur(20px) saturate(1.2);box-shadow:0 18px 44px -22px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.06);color:var(--sub);font:600 11px/1 "Geist Variable",sans-serif;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;pointer-events:auto;transition:background .18s,border-color .18s,color .18s}
+.ig-composer-toggle:hover{color:#fff;border-color:color-mix(in srgb,var(--acc) 55%,transparent);background:rgba(16,22,44,.78)}
 
 /* ============ sheets (transcript / system) ============ */
 .ig-sheet-scrim{position:fixed;inset:0;z-index:55;background:rgba(2,4,12,.46);backdrop-filter:blur(5px);animation:jv-fade .2s ease-out}
@@ -3164,7 +3227,7 @@ input[type=date].ig-field{color-scheme:dark}
 .jv-look-humanoid .jv-brand-row,.jv-look-humanoid .ig-top-actions{z-index:40}
 .jv-look-humanoid .ig-edge{opacity:.45}
 .jv-vision-full{background:transparent}
-.jv-vision-full .ig-ambient,.jv-vision-full .jv-humanoid,.jv-vision-full .ig-orb-wrap,.jv-vision-full .ig-under,.jv-vision-full .ig-composer,.jv-vision-full .ig-captions,.jv-vision-full .ig-edge{display:none!important}
+.jv-vision-full .ig-ambient,.jv-vision-full .jv-humanoid,.jv-vision-full .ig-orb-wrap,.jv-vision-full .ig-under,.jv-vision-full .ig-composer,.jv-vision-full .ig-composer-toggle,.jv-vision-full .ig-captions,.jv-vision-full .ig-edge{display:none!important}
 .jv-vision-full .ig-stage,.jv-vision-full .jv-splash{display:none}
 .jv-vision-full .ig-brand-row,.jv-vision-full .ig-top-actions{z-index:90}
 .jv-vision-mini>:not(.jv-vis){display:none!important}
@@ -3207,6 +3270,9 @@ input[type=date].ig-field{color-scheme:dark}
   .ig-composer{bottom:12px;width:calc(100% - 24px);padding:6px 8px;border-radius:22px}
   .ig-composer input{height:40px;font-size:15px}
   .ig-composer-mic,.ig-send{width:36px;height:36px}
+  .ig-composer-close{width:30px;height:30px}
+  .ig-composer-toggle{bottom:12px;height:38px;padding:0 13px;font-size:10px}
+  .ig-under-mic{padding:5px 9px;font-size:8.5px}
   .ig-captions{bottom:76px;width:calc(100% - 28px);gap:4px}
   .ig-cap{font-size:14px;padding:6px 12px}
   .ig-cap-user{font-size:11.5px}
