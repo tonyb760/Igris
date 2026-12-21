@@ -48,6 +48,9 @@ SETTINGS = HOME_DIR / "desktop.json"
 API = "http://127.0.0.1:8000"
 HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hold these
 HUD = "http://localhost:5173/igris"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
+_STATIC_HUD = (
+    False  # True when serving the bundled static HUD from the API port (no Node/Vite)
+)
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -158,16 +161,31 @@ def _is_igris(port: int) -> bool:
 def _is_hud(port: int) -> bool:
     if not _port_open(port):
         return False
-    for attempt in range(2):
-        try:
-            return (
-                "<title>Igris</title>"
-                in httpx.get(f"http://localhost:{port}/", timeout=3).text
-            )
-        except httpx.HTTPError:
-            if attempt == 0:
-                time.sleep(0.3)
+    for host in ("127.0.0.1", "localhost"):
+        for attempt in range(2):
+            try:
+                if (
+                    "<title>Igris</title>"
+                    in httpx.get(f"http://{host}:{port}/", timeout=3).text
+                ):
+                    return True
+                break
+            except httpx.HTTPError:
+                if attempt == 0:
+                    time.sleep(0.3)
     return False
+
+
+def _static_hud_ready() -> bool:
+    """True when the bundled HUD was built into the server's static directory."""
+    return (ROOT / "src" / "igris" / "server" / "static" / "index.html").is_file()
+
+
+def _vite_ready() -> bool:
+    """True when Node.js and the frontend dev dependencies are available."""
+    if not (shutil.which("npm") or shutil.which("npm.cmd")):
+        return False
+    return (ROOT / "frontend" / "node_modules" / "vite" / "bin" / "vite.js").is_file()
 
 
 def _pick_port(first: int, ours, env: str) -> int:
@@ -244,7 +262,7 @@ def _api_healthy(timeout: float = 2.0) -> bool:
 
 def ensure_services() -> None:
     """Start OmniRoute and the Igris server (hidden) unless already running."""
-    global API, HUD, HUD_PORT
+    global API, HUD, HUD_PORT, _STATIC_HUD
     out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
     uses_omniroute = _uses_local_omniroute()
     if uses_omniroute and not _port_open(20128):
@@ -279,14 +297,23 @@ def ensure_services() -> None:
             log.warning("IGRIS_PROVIDER=ollama but Ollama is not installed")
     port = _api_port()
     API = f"http://127.0.0.1:{port}"
-    HUD_PORT = _pick_port(5173, _is_hud, "IGRIS_HUD_PORT")
-    HUD = f"http://localhost:{HUD_PORT}/igris"
-    if (port, HUD_PORT) != (8000, 5173):
-        log.info(
-            "Default ports are used by another app; Igris uses API %d, HUD %d",
-            port,
-            HUD_PORT,
-        )
+    # Installer builds ship a prebuilt HUD served by the API server. Without
+    # Node.js/Vite (e.g. a clean Windows install), use that bundled HUD.
+    use_static_hud = _static_hud_ready() and not _vite_ready()
+    _STATIC_HUD = use_static_hud
+    if use_static_hud:
+        HUD_PORT = port
+        HUD = f"http://127.0.0.1:{port}/igris"
+        log.info("Using bundled HUD at %s", HUD)
+    else:
+        HUD_PORT = _pick_port(5173, _is_hud, "IGRIS_HUD_PORT")
+        HUD = f"http://localhost:{HUD_PORT}/igris"
+        if (port, HUD_PORT) != (8000, 5173):
+            log.info(
+                "Default ports are used by another app; Igris uses API %d, HUD %d",
+                port,
+                HUD_PORT,
+            )
     # The server runs straight from Igris's own Python: `igris gui` would start it
     # through `uv`, which isn't installed everywhere ("uv is required"), so the HUD
     # alone goes through `igris gui --no-server`.
@@ -302,7 +329,7 @@ def ensure_services() -> None:
             creationflags=NOWIN,
         )
         _CHILDREN.append(server_proc)
-    if not _is_hud(HUD_PORT):
+    if not use_static_hud and not _is_hud(HUD_PORT):
         log.info("Starting Igris HUD")
         _CHILDREN.append(
             subprocess.Popen(
@@ -1016,13 +1043,24 @@ def open_hud(settings: bool = False) -> None:
             found = None
             for _ in range(120):
                 env = os.environ.get("IGRIS_HUD_PORT", "")
-                ports = [int(env)] if env.isdigit() else range(5173, 5183)
+            if env.isdigit():
+                ports = [int(env)]
+            else:
+                ports = [HUD_PORT] + [p for p in range(5173, 5183) if p != HUD_PORT]
+            found = None
+            for _ in range(120):
                 port = next((p for p in ports if _is_hud(p)), None)
                 if port:
                     found = port
                     break
                 time.sleep(1)
-            base = f"http://localhost:{found}/igris" if found else HUD
+            if found:
+                host = (
+                    "127.0.0.1" if (_STATIC_HUD and found == HUD_PORT) else "localhost"
+                )
+                base = f"http://{host}:{found}/igris"
+            else:
+                base = HUD
             if settings:
                 if _hud_window():
                     webbrowser.open(f"{base}?settings=1")

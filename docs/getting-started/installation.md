@@ -16,8 +16,8 @@ For the full feature overview, screenshots, AI provider setup, HUD shortcuts, pr
 | Requirement | Notes |
 |---|---|
 | OS | Windows 10/11 x64 |
-| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package and environment manager (the installer uses it) |
-| [Node.js](https://nodejs.org) 22+ | Builds the HUD frontend |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Installed automatically by the Windows installer if missing; required for source installs |
+| [Node.js](https://nodejs.org) 24+ (npm 11.19+) | Needed for source installs and HUD development. The Windows installer bundles the built HUD and runs without Node.js |
 | Python 3.11 – 3.13 | Managed automatically by `uv` |
 | Microphone | For voice; the HUD also accepts typed messages |
 | [Ollama](https://ollama.com/download) | Optional local brain; the installer can download Ollama and `qwen3.5:2b` |
@@ -30,7 +30,7 @@ For the full feature overview, screenshots, AI provider setup, HUD shortcuts, pr
 3. Follow the wizard. The **AI Brains** page lets you pick Local Ollama and/or one or more direct providers (each key is saved locally in `%USERPROFILE%\.igris\cloud-keys.env`).
 4. Launch **Igris** from the Start Menu/Desktop or the post-install checkbox.
 
-The installer installs under `%LOCALAPPDATA%\Programs\Igris`, creates `Documents\Knowledge Base`, and logs setup progress to `%USERPROFILE%\.igris\install.log` (with `install-uv.err.log` beside it).
+The installer installs under `%LOCALAPPDATA%\Programs\Igris`, installs `uv` automatically if it is missing, uses the bundled HUD build, creates `Documents\Knowledge Base`, and logs setup progress to `%USERPROFILE%\.igris\install.log` (with `install-uv.err.log` beside it).
 
 ## Option B — Source install
 
@@ -40,7 +40,7 @@ cd Igris
 .\scripts\install\Install-Igris.ps1
 ```
 
-The script copies the app to `%LOCALAPPDATA%\Programs\Igris`, runs `uv sync` with the desktop/voice/tray/browser extras, builds the HUD, configures the AI brains, creates shortcuts, and launches Igris. Useful switches:
+Source installs need Windows 10/11, [uv](https://docs.astral.sh/uv/getting-started/installation/) (auto-installed if missing) and [Node.js 24+](https://nodejs.org) with npm 11.19+ to build the HUD. The script copies the app to `%LOCALAPPDATA%\Programs\Igris`, runs `uv sync` with the desktop/voice/tray/browser extras, builds the HUD, configures the AI brains, creates shortcuts, and launches Igris. Useful switches:
 
 ```powershell
 # Configure or change the brain without reinstalling

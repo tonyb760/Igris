@@ -293,7 +293,7 @@ Optional features that require additional packages:
 | BM25 memory | `igris[memory-bm25]` | `rank-bm25` |
 | API server | `igris[server]` | `fastapi`, `uvicorn` |
 | Cloud inference | `igris[inference-cloud]` | `openai`, `anthropic`, `google-genai` |
-| vLLM engine | `igris[inference-vllm]` | `vllm` |
+| vLLM engine | — | Run a vLLM OpenAI-compatible server separately (not bundled as a pip extra; vLLM's `setuptools<81` pin conflicts with security updates) |
 | PDF ingestion | `igris[memory-pdf]` | `pdfplumber` |
 | WhatsApp Baileys | `igris[channel-whatsapp-baileys]` | Node.js 22+ |
 

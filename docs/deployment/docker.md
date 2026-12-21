@@ -339,7 +339,7 @@ To include additional engine backends (such as vLLM or ColBERT memory), modify t
 
 ```dockerfile
 RUN pip install --no-cache-dir uv && \
-    uv pip install --system ".[server,inference-vllm,memory-colbert]"
+    uv pip install --system ".[server,memory-colbert]"
 ```
 
 ### Overriding the Default Command

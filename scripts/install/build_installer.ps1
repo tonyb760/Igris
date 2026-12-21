@@ -22,6 +22,10 @@ if (-not $iscc) {
     )) { if (Test-Path $p) { $iscc = $p; break } }
 }
 if (-not $iscc) { throw "Inno Setup 6 not found. Install it from https://jrsoftware.org/isinfo.php and re-run." }
+$staticIndex = Join-Path $root "src\igris\server\static\index.html"
+if (-not (Test-Path $staticIndex)) {
+    Write-Warning "No bundled HUD build at src\igris\server\static\index.html; machines without Node.js 24+ will not have a HUD. Build it with 'npm ci && npm run build' in frontend first (the Windows installer workflow does this)."
+}
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $stage = Join-Path $env:TEMP "igris-installer-stage"

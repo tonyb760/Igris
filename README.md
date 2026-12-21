@@ -101,7 +101,7 @@ HUD screenshots below use sample data (the AI Models example shows a real signed
 
 ## Quick start
 
-You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and a microphone (the HUD also accepts typed messages). Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
+You need **Windows 10/11** and a microphone (the HUD also accepts typed messages). The Windows installer bundles the built HUD and installs [uv](https://docs.astral.sh/uv/getting-started/installation/) automatically if it is missing; [Node.js 24+](https://nodejs.org) is only needed for source installs/HUD development. Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
 
 ```powershell
 git clone https://github.com/tonyb760/Igris.git
@@ -133,8 +133,8 @@ On first start Igris asks you to read three short sentences to learn your voice.
 |---|---|
 | OS | **Windows 10/11** (v1 supported); **Linux and macOS are coming soon** - see [Platform support](#platform-support) |
 | Python | 3.11 - 3.13 |
-| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
-| [Node.js](https://nodejs.org) 22+ | HUD frontend (npm = 11.19) |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager; the Windows installer installs it automatically if missing |
+| [Node.js](https://nodejs.org) 24+ (npm 11.19+) | HUD frontend; needed for source installs and HUD development. The Windows installer bundles the built HUD and runs without Node.js |
 | [Rust](https://rustup.rs) + MSVC Build Tools | Only for the native extension (`--group desktop-native`); drop it if you do not have Rust |
 | [Ollama](https://ollama.com/download) | Optional local brain and fallback/vision model; the installer can download Ollama + `qwen3.5:2b` for you |
 | Microphone | For voice (the HUD also accepts typed messages) |
@@ -166,7 +166,7 @@ Drop `--group desktop-native` if Rust/MSVC Build Tools are not installed - every
 
 ### Windows installer details
 
-- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), builds the HUD with `npm`, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
+- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), rebuilds the HUD with `npm` when Node.js 24+ is available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
 - `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.1`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
 - Uninstall with Windows Apps or `scripts\install\Uninstall-Igris.ps1`; it keeps `~/.igris` and `Documents\Knowledge Base` unless you pass `-PurgeData`.
 - Setup progress/errors are logged to `~/.igris/install.log` (and `install-uv.err.log` beside it).

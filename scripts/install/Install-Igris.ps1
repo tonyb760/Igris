@@ -160,6 +160,53 @@ function Install-OllamaModel {
     Say "Ollama model $ModelName ready"
 }
 
+function Find-Uv {
+    $cmd = Get-Command uv -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { return $cmd.Source }
+    foreach ($candidate in @(
+        (Join-Path $env:USERPROFILE ".local\bin\uv.exe"),
+        (Join-Path $env:USERPROFILE ".cargo\bin\uv.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\uv\uv.exe")
+    )) {
+        if (Test-Path $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Install-Uv {
+    Say "uv not found - installing uv (user scope)"
+    $installer = Join-Path $env:TEMP "igris-uv-install.ps1"
+    try {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+        Invoke-WebRequest -Uri "https://astral.sh/uv/install.ps1" -OutFile $installer -UseBasicParsing
+        $proc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installer -NoNewWindow -Wait -PassThru
+        Write-InstallLog "uv installer exit: $($proc.ExitCode)"
+    } finally {
+        Remove-Item -Force $installer -ErrorAction SilentlyContinue
+    }
+    $found = Find-Uv
+    if (-not $found) {
+        throw "uv could not be installed automatically. Install it from https://docs.astral.sh/uv/getting-started/installation/ and re-run."
+    }
+    $dir = Split-Path -Parent $found
+    if (($env:PATH -split ';') -notcontains $dir) { $env:PATH = "$dir;$env:PATH" }
+    Say "uv installed: $found"
+    return $found
+}
+
+function Test-NodeToolchain {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    $npm = Get-Command npm -ErrorAction SilentlyContinue
+    if (-not ($node -and $npm)) { return $false }
+    try {
+        $nv = (& $node.Source -v 2>$null | Select-Object -First 1).Trim().TrimStart("v")
+        $npmv = (& $npm.Source --version 2>$null | Select-Object -First 1).Trim()
+        $nodeObj = [version]($nv -replace '[^0-9.].*$', '')
+        $npmObj = [version](($npmv -split '-')[0])
+        return ($nodeObj -ge [version]"22.22") -and ($npmObj -ge [version]"11.19.0") -and ($npmObj -lt [version]"12.0.0")
+    } catch { return $false }
+}
+
 function Set-IgrisEnv {
     # Update keys in cloud-keys.env, keeping unrelated lines and making a backup.
     param([string]$Path, [hashtable]$Values, [string[]]$RemoveKeys = @())
@@ -489,9 +536,9 @@ if (-not $same) {
     if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy exit $LASTEXITCODE)" }
 } else { Say "Using $InstallDir in place" }
 
-$uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+$uv = Find-Uv
+if (-not $uv) { $uv = Install-Uv }
 Write-InstallLog "uv path: $uv"
-if (-not $uv) { throw "uv is required: install from https://docs.astral.sh/uv/getting-started/installation/ then re-run." }
 $py = Join-Path $InstallDir ".venv\Scripts\python.exe"
 $needsSync = -not (Test-Path $py)
 $versionChanged = $false
@@ -534,8 +581,9 @@ if ($needsSync) {
 } else { Say "Existing Python environment found" }
 
 $frontend = Join-Path $InstallDir "frontend"
+$staticIndex = Join-Path $InstallDir "src\igris\server\static\index.html"
 $npm = (Get-Command npm -ErrorAction SilentlyContinue).Source
-if ($npm -and (Test-Path (Join-Path $frontend "package.json"))) {
+if ((Test-NodeToolchain) -and $npm -and (Test-Path (Join-Path $frontend "package.json"))) {
     $depsOk = $false
     if (Test-Path (Join-Path $frontend "node_modules")) {
         Push-Location $frontend; try { & npm ls --depth=0 --silent 2>$null | Out-Null; $depsOk = ($LASTEXITCODE -eq 0) } finally { Pop-Location }
@@ -546,7 +594,11 @@ if ($npm -and (Test-Path (Join-Path $frontend "package.json"))) {
     }
     Say "Building HUD"
     Push-Location $frontend; try { & npm run build | Out-Null } finally { Pop-Location }
-} else { Write-Warning "Node.js 22+ not found: install it from https://nodejs.org for the HUD." }
+} elseif (Test-Path $staticIndex) {
+    Say "Node.js 24+ not found - using the bundled HUD build"
+} else {
+    throw "Node.js 24+ (npm 11.19+) is required to build the HUD and no bundled HUD build exists. Install Node.js from https://nodejs.org and re-run."
+}
 
 $docs = [Environment]::GetFolderPath("MyDocuments")
 if ($docs) { New-Item -ItemType Directory -Force -Path (Join-Path $docs "Knowledge Base") | Out-Null; Say "Knowledge Base ready: $(Join-Path $docs 'Knowledge Base')" }

@@ -30,7 +30,7 @@ cd Igris
 .\scripts\install\Install-Igris.ps1
 ```
 
-Requirements before running: Windows 10/11, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org), and a microphone for voice (the HUD accepts typed input too). `uv` manages Python 3.11-3.13.
+Requirements before running: Windows 10/11, [uv](https://docs.astral.sh/uv/getting-started/installation/) (the script installs it automatically if missing), [Node.js 24+](https://nodejs.org) with npm 11.19+ to build the HUD, and a microphone for voice (the HUD accepts typed input too). `uv` manages Python 3.11-3.13. The Windows installer (`IgrisSetup.exe`) additionally bundles the built HUD, so Node.js is not required when installing from the release wizard.
 
 Optional switches:
 
@@ -62,7 +62,7 @@ Your `%USERPROFILE%\.igris` data and `Documents\Knowledge Base` are kept unless 
 | Problem | What to check |
 |---|---|
 | SmartScreen warning on setup | Expected for the unsigned installer (current release v1.0.1); verify SHA-256 from the release notes, then More info → Run anyway |
-| Setup fails or app does not launch | Check `%USERPROFILE%\.igris\install.log` and `install-uv.err.log`; the setup step needs `uv` and Node.js 22+ and internet access for dependencies |
+| Setup fails or app does not launch | Check `%USERPROFILE%\.igris\install.log` and `install-uv.err.log`; setup needs internet access for dependencies and, for source installs, Node.js 24+ (the wizard bundles the HUD and installs `uv` automatically) |
 | Brain/provider errors | Open **Settings → AI Models** or re-run `Install-Igris.ps1 -ConfigureBrainOnly`; check `%USERPROFILE%\.igris\cloud-keys.env` exists without sharing its contents |
 | HUD or server port conflict | Close other Igris instances; the app manages its loopback server/HUD ports automatically where possible |
 | Talon cannot focus an app | Windows may block foreground switches while an elevated app holds focus; close/elevate appropriately or bring the target app forward manually |

@@ -72,8 +72,9 @@ dev = [
     "pre-commit>=3.0",
 ]
 inference-mlx = ["mlx-lm>=0.31.1; sys_platform == 'darwin'"]
-# 0.32 fixes the 0.31 security advisories while retaining the PyTorch 2.13 stack.
-inference-vllm = ["vllm>=0.32.0"]
+# vLLM is used through its OpenAI-compatible HTTP server, not imported as a
+# Python package here. Install vLLM separately in its own environment: its
+# setuptools<81 pin would otherwise hold this project below security fixes.
 inference-cloud = [
     "openai>=1.30",
     "anthropic>=0.30",
