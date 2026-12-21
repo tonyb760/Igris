@@ -111,6 +111,9 @@ jobs:
             tests/speech/test_voice_io.py \
             tests/test_owner_lock.py \
             tests/test_pilot_mode.py \
+            tests/test_talon_accuracy.py \
+            tests/test_desktop_server_restart.py \
+            tests/test_desktop_voice_history.py \
             tests/test_quit_app.py \
             tests/test_self_dev.py \
             tests/test_self_dev_gate.py \
