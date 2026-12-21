@@ -324,6 +324,21 @@ Choose the voice engine and voice in **Settings → Voice**, then use **Preview 
 
 Kokoro's quality grades come from its official `VOICES.md`. The Hindi/English voices use the existing language setting; the French, Spanish, Italian and German voices are available for multilingual replies and previews. The **Language you speak** setting still controls reply language/instructions and recognition language (English variants and Hindi).
 
+<details>
+<summary><b>Voice IDs</b> (for configs and troubleshooting)</summary>
+
+**Igris / Edge neural (21):**
+
+`en-US-ChristopherNeural` *(default)*, `en-US-AndrewNeural`, `en-US-BrianNeural`, `en-US-GuyNeural`, `en-US-RogerNeural`, `en-US-EricNeural`, `en-GB-OliverNeural`, `en-IN-PrabhatNeural`, `en-US-AvaNeural`, `en-US-EmmaNeural`, `en-GB-HollieNeural`, `en-IN-NeerjaNeural`, `fr-FR-YvesNeural`, `fr-FR-YvetteNeural`, `es-ES-AlvaroNeural`, `es-ES-ElviraNeural`, `es-ES-XimenaNeural`, `it-IT-DiegoNeural`, `it-IT-IsabellaNeural`, `de-DE-ChristophNeural`, `de-DE-TanjaNeural`
+
+**Kokoro local (21):**
+
+`af_heart` *(best)*, `af_bella`, `af_nicole`, `af_sarah`, `bf_emma`, `bf_isabella`, `am_fenrir`, `am_michael`, `am_puck`, `am_adam`, `bm_george`, `bm_fable`, `bm_lewis`, `hf_alpha`, `hm_omega`, `ff_siwis`, `ef_dora`, `em_alex`, `em_santa`, `if_sara`, `im_nicola`
+
+The selected engine/voice/speed is stored in `~/.igris/voice.json` and shared by the HUD and desktop app. The legacy `IGRIS_VOICE` environment variable sets only the initial default Edge voice when no `voice.json` exists.
+
+</details>
+
 ---
 
 ## Everything it does
