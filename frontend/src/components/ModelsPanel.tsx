@@ -198,8 +198,9 @@ export function ModelsPanel() {
     }
   };
 
-  const useModel = async (p: Provider) => {
-    const model = (drafts[p.id] ?? '').trim() || p.default_model || '';
+  const useModel = async (p: Provider, chosen?: string) => {
+    if (busy) return;
+    const model = (chosen ?? drafts[p.id] ?? '').trim() || p.default_model || '';
     setBusy(`use-${p.id}`);
     try {
       const d = await api<Overview>('/v1/igris/providers/active', {
@@ -379,6 +380,7 @@ export function ModelsPanel() {
                                       setDrafts((d) => ({ ...d, [p.id]: m }));
                                       setOpenMenu(null);
                                       setMenuFilter('');
+                                      void useModel(p, m);
                                     }}
                                     title={m}
                                   >
