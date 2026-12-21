@@ -21,6 +21,28 @@ import numpy as np
 
 VOICE = os.environ.get("IGRIS_VOICE", "en-US-ChristopherNeural")
 _VOICE_ENGINES = ("igris", "kokoro", "browser")
+_LANGUAGES = (
+    "en-IN",
+    "en-GB",
+    "en-US",
+    "hi-IN",
+    "fr-FR",
+    "es-ES",
+    "it-IT",
+    "de-DE",
+)
+_REPLY_STYLES = ("short", "detailed")
+_STT_ACCURACY = ("fast", "accurate")
+_PREF_FIELDS = (
+    "engine",
+    "igris_voice",
+    "kokoro_voice",
+    "speed",
+    "language",
+    "call_me",
+    "reply_style",
+    "stt_accuracy",
+)
 _PREF_CACHE: dict[str, Any] | None = None
 PITCH = os.environ.get("IGRIS_PITCH", "-12Hz")
 RATE = os.environ.get("IGRIS_RATE", "-6%")
@@ -61,17 +83,30 @@ def _voice_name(name: str) -> str:
     return name
 
 
-def get_voice_preference() -> dict[str, Any]:
-    """The HUD/desktop shared voice selection (persisted in ~/.igris/voice.json)."""
-    global _PREF_CACHE
-    if _PREF_CACHE is not None:
-        return dict(_PREF_CACHE)
-    pref: dict[str, Any] = {
+def _default_preference() -> dict[str, Any]:
+    return {
         "engine": "igris",
         "igris_voice": VOICE,
         "kokoro_voice": "bm_george",
         "speed": 1.0,
+        "language": "en-IN",
+        "call_me": "sir",
+        "reply_style": "short",
+        "stt_accuracy": "fast",
     }
+
+
+def _clean_call_me(value: str) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(value or "")).strip()
+    return cleaned[:32]
+
+
+def _load_preference() -> dict[str, Any]:
+    """Load and validate the persisted preference (+ optional voice_packs)."""
+    global _PREF_CACHE
+    if _PREF_CACHE is not None:
+        return dict(_PREF_CACHE)
+    pref = _default_preference()
     try:
         data = json.loads(_pref_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -91,8 +126,39 @@ def get_voice_preference() -> dict[str, Any]:
             pref["speed"] = max(0.7, min(1.5, float(data.get("speed", 1.0))))
         except (TypeError, ValueError):
             pass
+        language = str(data.get("language") or "").strip()
+        if language in _LANGUAGES:
+            pref["language"] = language
+        if "call_me" in data:
+            pref["call_me"] = _clean_call_me(str(data.get("call_me") or ""))
+        reply_style = str(data.get("reply_style") or "").strip().lower()
+        if reply_style in _REPLY_STYLES:
+            pref["reply_style"] = reply_style
+        stt_accuracy = str(data.get("stt_accuracy") or "").strip().lower()
+        if stt_accuracy in _STT_ACCURACY:
+            pref["stt_accuracy"] = stt_accuracy
+        packs = data.get("voice_packs")
+        if isinstance(packs, list):
+            pref["voice_packs"] = [str(p) for p in packs]
     _PREF_CACHE = pref
     return dict(pref)
+
+
+def _save_preference(pref: dict[str, Any]) -> None:
+    path = _pref_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(pref, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise ValueError(f"Could not save voice preference: {exc}") from exc
+
+
+def get_voice_preference() -> dict[str, Any]:
+    """The HUD/desktop shared voice selection (persisted in ~/.igris/voice.json)."""
+    pref = _load_preference()
+    return {key: pref[key] for key in _PREF_FIELDS if key in pref}
 
 
 def set_voice_preference(
@@ -100,10 +166,15 @@ def set_voice_preference(
     igris_voice: str = "",
     kokoro_voice: str = "",
     speed: float = 1.0,
+    *,
+    language: str | None = None,
+    call_me: str | None = None,
+    reply_style: str | None = None,
+    stt_accuracy: str | None = None,
 ) -> dict[str, Any]:
     """Save the selected voice engine/voices/speed for the HUD and desktop app."""
     global _PREF_CACHE
-    pref = get_voice_preference()
+    pref = _load_preference()
     eng = (engine or "igris").strip().lower()
     if eng not in _VOICE_ENGINES:
         raise ValueError("Unknown voice engine")
@@ -116,16 +187,46 @@ def set_voice_preference(
         pref["speed"] = max(0.7, min(1.5, float(speed)))
     except (TypeError, ValueError):
         pass
-    path = _pref_path()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(pref, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError as exc:
-        raise ValueError(f"Could not save voice preference: {exc}") from exc
+    if language is not None:
+        lang = str(language).strip()
+        if lang not in _LANGUAGES:
+            raise ValueError("Unknown language")
+        pref["language"] = lang
+    if call_me is not None:
+        pref["call_me"] = _clean_call_me(call_me)
+    if reply_style is not None:
+        style = str(reply_style).strip().lower()
+        if style not in _REPLY_STYLES:
+            raise ValueError("Unknown reply style")
+        pref["reply_style"] = style
+    if stt_accuracy is not None:
+        accuracy = str(stt_accuracy).strip().lower()
+        if accuracy not in _STT_ACCURACY:
+            raise ValueError("Unknown speech recognition accuracy")
+        pref["stt_accuracy"] = accuracy
+    _save_preference(pref)
     _PREF_CACHE = pref
-    return dict(pref)
+    return get_voice_preference()
+
+
+def get_enabled_packs() -> list[str]:
+    """Enabled voice packs from voice.json; missing means all packs (legacy)."""
+    from igris import voice_catalog
+
+    return voice_catalog.enabled_pack_ids(_load_preference().get("voice_packs"))
+
+
+def set_enabled_packs(packs: list[str]) -> list[str]:
+    """Persist the enabled voice packs (keeps engine/voice/language settings)."""
+    global _PREF_CACHE
+    from igris import voice_catalog
+
+    selected = voice_catalog.normalize_packs(packs)
+    pref = _load_preference()
+    pref["voice_packs"] = selected
+    _save_preference(pref)
+    _PREF_CACHE = pref
+    return selected
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:

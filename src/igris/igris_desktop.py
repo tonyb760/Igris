@@ -330,26 +330,8 @@ def ensure_services() -> None:
             creationflags=NOWIN,
         )
         _CHILDREN.append(server_proc)
-    if not use_static_hud and not _is_hud(HUD_PORT):
-        log.info("Starting Igris HUD")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [
-                    str(ROOT / ".venv" / "Scripts" / "igris.exe"),
-                    "gui",
-                    "--no-browser",
-                    "--no-server",
-                    "--api-port",
-                    str(port),
-                    "--frontend-port",
-                    str(HUD_PORT),
-                ],
-                cwd=ROOT,
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
-        )
+    want_vite_hud = not use_static_hud and not _is_hud(HUD_PORT)
+    hud_proc = None
     wait_start = time.time()
     api_ok = False
     respawned = False
@@ -357,6 +339,27 @@ def ensure_services() -> None:
         if not api_ok and _port_open(port) and _api_healthy():
             api_ok = True
             log.info("Igris server healthy after %.1fs", time.time() - wait_start)
+            # Start Vite only once the API is ready: the HUD loads cleanly with
+            # no proxy ECONNREFUSED noise (the static HUD is served by the API).
+            if want_vite_hud and hud_proc is None:
+                log.info("Starting Igris HUD")
+                hud_proc = subprocess.Popen(
+                    [
+                        str(ROOT / ".venv" / "Scripts" / "igris.exe"),
+                        "gui",
+                        "--no-browser",
+                        "--no-server",
+                        "--api-port",
+                        str(port),
+                        "--frontend-port",
+                        str(HUD_PORT),
+                    ],
+                    cwd=ROOT,
+                    stdout=out,
+                    stderr=out,
+                    creationflags=NOWIN,
+                )
+                _CHILDREN.append(hud_proc)
         if (
             wait_ollama
             and not _port_open(ollama_port)
@@ -570,6 +573,10 @@ class Mouth:
             "igris_voice": "",
             "kokoro_voice": "",
             "speed": 1.0,
+            "language": "en-IN",
+            "call_me": "sir",
+            "reply_style": "short",
+            "stt_accuracy": "fast",
         }
         self._sapi = None
         from igris import igris_voice
@@ -608,11 +615,27 @@ class Mouth:
             speed = float(pref.get("speed", 1.0))
         except (TypeError, ValueError):
             speed = 1.0
+        language = str(pref.get("language") or "en-IN").strip()
+        if language not in _VOICE_LANGUAGES:
+            language = "en-IN"
+        call_me = re.sub(
+            r"[\x00-\x1f\x7f]", "", str(pref.get("call_me") if pref.get("call_me") is not None else "sir")
+        ).strip()[:32]
+        reply_style = str(pref.get("reply_style") or "short").strip().lower()
+        if reply_style not in ("short", "detailed"):
+            reply_style = "short"
+        stt_accuracy = str(pref.get("stt_accuracy") or "fast").strip().lower()
+        if stt_accuracy not in ("fast", "accurate"):
+            stt_accuracy = "fast"
         self.voice_pref = {
             "engine": str(pref.get("engine") or "igris"),
             "igris_voice": str(pref.get("igris_voice") or ""),
             "kokoro_voice": str(pref.get("kokoro_voice") or ""),
             "speed": max(0.7, min(1.5, speed)),
+            "language": language,
+            "call_me": call_me,
+            "reply_style": reply_style,
+            "stt_accuracy": stt_accuracy,
         }
 
     def _edge(self, text: str, voice: str | None = None):
@@ -718,13 +741,105 @@ def _persona(text: str) -> str:
     return text
 
 
-class Brain:
-    SYSTEM = (
-        "You are Igris, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+_VOICE_LANGUAGES = (
+    "en-IN",
+    "en-GB",
+    "en-US",
+    "hi-IN",
+    "fr-FR",
+    "es-ES",
+    "it-IT",
+    "de-DE",
+)
+_LANG_NAMES = ("en", "hi", "fr", "es", "it", "de")
+_YES_PHRASES = {
+    "fr": "Oui, monsieur ?",
+    "es": "\u00bfS\u00ed, se\u00f1or?",
+    "it": "S\u00ec, signore?",
+    "de": "Ja, mein Herr?",
+    "hi": "\u0939\u093e\u0901, \u0938\u0930?",
+}
+
+
+def _language_code(language: object) -> str:
+    value = str(language or "en-IN").strip().lower()
+    code = value.split("-")[0]
+    return code if code in _LANG_NAMES else "en"
+
+
+def _language_instruction(language: object) -> str:
+    code = _language_code(language)
+    if code == "hi":
+        return (
+            "Reply in simple spoken Hindi written in Devanagari script "
+            "(keep English tech words in Latin letters). Never write Hindi words in Latin letters."
+        )
+    if code == "fr":
+        return (
+            "Reply in French (Fran\u00e7ais). If the user speaks English, still reply in French "
+            "unless they ask for another language."
+        )
+    if code == "es":
+        return (
+            "Reply in Spanish (Espa\u00f1ol). If the user speaks English, still reply in Spanish "
+            "unless they ask for another language."
+        )
+    if code == "it":
+        return (
+            "Reply in Italian (Italiano). If the user speaks English, still reply in Italian "
+            "unless they ask for another language."
+        )
+    if code == "de":
+        return (
+            "Reply in German (Deutsch). If the user speaks English, still reply in German "
+            "unless they ask for another language."
+        )
+    return (
+        "Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in "
+        "Devanagari script (keep English tech words in Latin letters). Never write Hindi words in "
+        "Latin letters: the voice cannot say them."
     )
 
+
+def _yes_phrase(language: object, call_me: object = "sir") -> str:
+    code = _language_code(language)
+    if code == "en":
+        address = str(call_me or "").strip()
+        return f"Yes, {address}?" if address else "Yes?"
+    return _YES_PHRASES.get(code, "Yes?")
+
+
+def _stt_model_name(lang_code: str, accuracy: object = "fast") -> str:
+    """Model name for desktop Whisper STT; IGRIS_DESKTOP_STT still overrides."""
+    accuracy = str(accuracy or "fast").strip().lower()
+    override = os.environ.get("IGRIS_DESKTOP_STT", "").strip()
+    if override:
+        if lang_code != "en" and override.endswith(".en"):
+            return override[:-3]
+        return override
+    if lang_code == "en":
+        return "small.en" if accuracy == "accurate" else "base.en"
+    return "small" if accuracy == "accurate" else "base"
+
+
+def _desktop_system_prompt(pref: dict) -> str:
+    style = str(pref.get("reply_style") or "short")
+    length = (
+        "Reply thoroughly but conversationally, in short spoken sentences."
+        if style == "detailed"
+        else "Reply in one to three short spoken sentences."
+    )
+    call_me = str(pref.get("call_me") or "").strip()
+    address = f' Address the user as "{call_me}" occasionally.' if call_me else ""
+    return (
+        "You are Igris, the user's personal AI assistant, created by your creator. "
+        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful "
+        "to the user. You are speaking out loud: never use markdown, lists, code blocks or emoji. "
+        f"{_language_instruction(pref.get('language'))} {length}{address}"
+    )
+
+
+class Brain:
     def __init__(self, mouth: Mouth):
         self.mouth = mouth
         self.history: list[dict] = []
@@ -732,11 +847,14 @@ class Brain:
     def ask(self, text: str, profile: str | None = None, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
         messages = [
-            {"role": "system", "content": self.SYSTEM},
+            {
+                "role": "system",
+                "content": _desktop_system_prompt(self.mouth.voice_pref),
+            },
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
             {
                 "role": "assistant",
-                "content": "I am Igris, sir, an Artificial Intelligence created by your creator.",
+                "content": "I am Igris, an Artificial Intelligence created by your creator.",
             },
             *self.history[-12:],
         ]
@@ -764,7 +882,7 @@ class Brain:
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry sir, I can't reach my brain right now."
+            full = full or "Sorry, I can't reach my brain right now."
             pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
@@ -871,18 +989,19 @@ class Ears:
         self.app = app
         self.restart = threading.Event()
 
-    def _models(self):
+    @staticmethod
+    def _wake_model():
         from faster_whisper import WhisperModel
 
         # No ready-made offline "Igris" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
-        stt = WhisperModel(
-            os.environ.get("IGRIS_DESKTOP_STT", "base.en"),
-            device="cpu",
-            compute_type="int8",
-        )
-        return wake, stt
+        # first moment of every burst of speech (~0.3 s on an idle CPU).
+        return WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+
+    @staticmethod
+    def _stt_model(name: str):
+        from faster_whisper import WhisperModel
+
+        return WhisperModel(name, device="cpu", compute_type="int8")
 
     @staticmethod
     def confirm_wake(stt, audio: np.ndarray, wake_cfg: dict, heard: str) -> bool:
@@ -903,6 +1022,7 @@ class Ears:
         except Exception:  # noqa: BLE001 - a failed check must not wake Igris
             return False
         if rx.search(confirm):
+            log.info("Wake confirmed: %r", confirm[:80])
             return True
         log.info("Wake ignored (not confirmed): %r", heard[:80])
         return False
@@ -923,11 +1043,44 @@ class Ears:
     def run(self) -> None:
         import sounddevice as sd
 
-        wake, stt = self._models()
+        wake = self._wake_model()
         log.info("Ears ready")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
+        stt = None
+        stt_name = ""
         while True:
             self.restart.clear()
+            pref = self.app.mouth.voice_pref
+            lang_code = _language_code(pref.get("language"))
+            wanted = _stt_model_name(lang_code, pref.get("stt_accuracy"))
+            if stt is None or wanted != stt_name:
+                if stt_name:
+                    log.info("Switching speech model to %s (%s)", wanted, lang_code)
+                try:
+                    stt = self._stt_model(wanted)
+                    stt_name = wanted
+                except Exception:
+                    fallback = "base.en" if lang_code == "en" else "base"
+                    log.warning(
+                        "Speech model %s unavailable; trying %s",
+                        wanted,
+                        fallback,
+                        exc_info=True,
+                    )
+                    if fallback == wanted:
+                        time.sleep(5)
+                        continue
+                    try:
+                        stt = self._stt_model(fallback)
+                        stt_name = fallback
+                    except Exception:
+                        log.warning(
+                            "Fallback speech model %s unavailable; retrying in 5 s",
+                            fallback,
+                            exc_info=True,
+                        )
+                        time.sleep(5)
+                        continue
             dev = pick_mic(self.app.s["mic"])
             try:
                 with sd.InputStream(
@@ -943,7 +1096,7 @@ class Ears:
                         if dev is not None
                         else "default mic",
                     )
-                    self._loop(stream, wake, stt)
+                    self._loop(stream, wake, stt, lang_code, stt_name)
             except Exception:
                 log.warning("Microphone error; retrying in 5 s", exc_info=True)
                 self.app.set_state("error")
@@ -957,7 +1110,7 @@ class Ears:
                 except Exception:
                     log.warning("Audio reset failed", exc_info=True)
 
-    def _loop(self, stream, wake, stt) -> None:
+    def _loop(self, stream, wake, stt, lang_code: str, stt_name: str) -> None:
         s = self.app.s
         mouth = self.app.mouth
         noise = 300.0
@@ -965,6 +1118,12 @@ class Ears:
         # loudness bar, and Whisper hears nothing without it.
         pre: collections.deque = collections.deque(maxlen=5)
         while not self.restart.is_set():
+            pref = self.app.mouth.voice_pref
+            now_lang = _language_code(pref.get("language"))
+            now_model = _stt_model_name(now_lang, pref.get("stt_accuracy"))
+            if now_lang != lang_code or now_model != stt_name:
+                log.info("Voice language/speech settings changed; reloading speech model")
+                return
             chunk = stream.read(CHUNK)[0][:, 0]
             if not s["listening"] or self.app.hud_listening:
                 self.app.set_state("paused")
@@ -981,7 +1140,7 @@ class Ears:
             loud = level > max(noise * (6 if echoing else 3), 500)
             if follow and loud:
                 self.app.set_state("hearing")
-                self._hear(stream, stt, [*pre, chunk], noise, from_wake=False)
+                self._hear(stream, stt, [*pre, chunk], noise, from_wake=False, lang_code=lang_code)
                 pre.clear()
             elif loud:
                 frames, quiet, peak = [chunk], 0, level
@@ -1022,7 +1181,7 @@ class Ears:
                     self.app.speaker = speaker
                     mouth.stop()
                     self.app.set_state("hearing")
-                    self._hear(stream, stt, frames, noise, from_wake=True)
+                    self._hear(stream, stt, frames, noise, from_wake=True, lang_code=lang_code)
                 elif (
                     mouth.speaking
                     and is_barge_in(
@@ -1035,7 +1194,7 @@ class Ears:
                     log.info("Barge-in")
                     mouth.stop()
                     self.app.set_state("hearing")
-                    self._hear(stream, stt, frames, noise, from_wake=False)
+                    self._hear(stream, stt, frames, noise, from_wake=False, lang_code=lang_code)
             else:
                 pre.append(chunk)
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
@@ -1043,7 +1202,19 @@ class Ears:
                     "speaking" if mouth.speaking else "follow" if follow else "idle"
                 )
 
-    def _hear(self, stream, stt, frames, noise, from_wake: bool) -> None:
+    def _yes_phrase(self) -> str:
+        pref = self.app.mouth.voice_pref
+        return _yes_phrase(pref.get("language"), pref.get("call_me"))
+
+    def _hear(
+        self,
+        stream,
+        stt,
+        frames,
+        noise,
+        from_wake: bool,
+        lang_code: str = "en",
+    ) -> None:
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
@@ -1059,7 +1230,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if from_wake:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say(self._yes_phrase())
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -1068,10 +1239,10 @@ class Ears:
         # ("bug boundary"). For more accuracy set IGRIS_DESKTOP_STT=small (about 4x slower on CPU).
         segs, _ = stt.transcribe(
             audio,
-            language="en",
+            language=lang_code,
             beam_size=5,
             vad_filter=True,
-            initial_prompt=_STT_HINTS,
+            initial_prompt=_STT_HINTS if lang_code == "en" else None,
             hotwords=os.environ.get("IGRIS_STT_HOTWORDS", "").strip() or None,
         )
         text = " ".join(seg.text for seg in segs).strip()
@@ -1079,7 +1250,7 @@ class Ears:
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if from_wake:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say(self._yes_phrase())
                 self.app.conversing = True
             return
         speaker = voice_id.identify(audio)

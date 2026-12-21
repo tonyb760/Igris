@@ -241,6 +241,18 @@ class KokoroTTSBackend(TTSBackend):
             ) from exc
         return self._model
 
+    def warm(self, voice_id: str = "") -> bool:
+        """Load the model, language pipeline, and voice pack ahead of first speech."""
+        voice = (voice_id or "").strip() or _DEFAULT_VOICE_ID
+        lang_code = self._lang_for_voice(voice)
+        with self._pipeline_lock:
+            pipeline = self._ensure_pipeline(lang_code)
+            self._ensure_model()
+            loader = getattr(pipeline, "load_voice", None)
+            if callable(loader):
+                loader(voice)
+            return True
+
     @staticmethod
     def _cleanup_pipeline(pipeline: Any) -> None:
         """Release resources exposed by a pipeline implementation, if any."""

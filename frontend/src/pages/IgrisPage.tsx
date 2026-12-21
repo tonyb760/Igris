@@ -4,6 +4,7 @@ import { Brain, Crosshair, Eye, Gauge, History, Keyboard, MessageSquare, Mic, Mi
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type HistoryEntry, type PhoneLink } from '../lib/phone';
 import { talonCommand } from '../lib/talonCommand';
+import { LANGUAGE_OPTIONS, browserVoiceMatches, languageForVoice, languageInstruction, normalizeVoiceLang, previewSample, type VoiceLang } from '../lib/voices';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -88,10 +89,37 @@ const IGRIS_VOICES = [
   ['de-DE-TanjaNeural', 'Tanja — German female'],
 ] as const;
 
+type CatalogVoice = {
+  id: string;
+  engine: 'igris' | 'kokoro';
+  name: string;
+  language: string;
+  gender?: string;
+  grade?: string;
+  installed?: boolean;
+  downloadable?: boolean;
+};
+type VoiceCatalogPack = {
+  id: string;
+  label: string;
+  language: string;
+  description: string;
+  recommended: boolean;
+  enabled: boolean;
+  voices: CatalogVoice[];
+};
+type VoiceCatalog = {
+  packs: VoiceCatalogPack[];
+  enabled: string[];
+  recommended: string[];
+  downloading: boolean;
+};
+
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN';
+  lang: VoiceLang;
+  sttAccuracy: 'fast' | 'accurate'; // desktop microphone Whisper model
   mic: string; // audioinput deviceId for the HUD; '' = system default
   engine: 'igris' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
@@ -114,6 +142,7 @@ const DEFAULTS: Settings = {
   accent: 'igris',
   ears: 'browser',
   lang: 'en-IN',
+  sttAccuracy: 'fast',
   mic: '',
   engine: 'igris',
   browserVoice: '',
@@ -207,6 +236,9 @@ function loadSettings(): Settings {
     if (!['off', '5', '10', '30'].includes(saved.hideReply)) delete saved.hideReply;
     if (typeof saved.mic !== 'string') delete saved.mic;
     if (!IGRIS_VOICES.some(([id]) => id === saved.igrisVoice)) delete saved.igrisVoice;
+    if (!KOKORO_VOICES.some(([id]) => id === saved.kokoroVoice)) delete saved.kokoroVoice;
+    saved.lang = normalizeVoiceLang(saved.lang);
+    if (!['fast', 'accurate'].includes(saved.sttAccuracy)) delete saved.sttAccuracy;
     if (typeof saved.pauseMs !== 'number' || saved.pauseMs < 3000 || saved.pauseMs > 5000) saved.pauseMs = 3500;
     return { ...DEFAULTS, ...saved };
   } catch {
@@ -219,12 +251,8 @@ function systemPrompt(s: Settings): string {
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
-  const language =
-    s.lang === 'hi-IN'
-      ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
-      : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
-        'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
-        '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
+  // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
+  const language = languageInstruction(s.lang);
   return (
     'Your name is Igris: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
@@ -335,6 +363,37 @@ export function IgrisPage() {
   const [previewNote, setPreviewNote] = useState('');
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [catalog, setCatalog] = useState<VoiceCatalog | null>(null);
+  const [catalogNote, setCatalogNote] = useState('');
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const refreshCatalog = useCallback(async (): Promise<VoiceCatalog | null> => {
+    try {
+      const r = await fetch(`${hub()}/v1/igris/voice-catalog`, { headers: authHeaders() });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = (await r.json()) as VoiceCatalog;
+      if (!Array.isArray(data?.packs)) return null;
+      setCatalog(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    const load = async (attempt: number) => {
+      if (cancelled) return;
+      const data = await refreshCatalog();
+      if (!data && attempt < 30) timer = window.setTimeout(() => void load(attempt + 1), 1500);
+    };
+    void load(0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [refreshCatalog]);
+  useEffect(() => {
+    if (!catalog?.downloading) return;
+    const id = window.setInterval(() => void refreshCatalog(), 2000);
+    return () => window.clearInterval(id);
+  }, [catalog?.downloading, refreshCatalog]);
   useEffect(() => {
     // Keep the desktop app's voice in sync with the HUD's selected engine/voice.
     if (onPhone()) return;
@@ -343,6 +402,10 @@ export function IgrisPage() {
       igris_voice: settings.igrisVoice,
       kokoro_voice: settings.kokoroVoice,
       speed: settings.rate,
+      language: settings.lang,
+      call_me: settings.callMe,
+      reply_style: settings.replyStyle,
+      stt_accuracy: settings.sttAccuracy,
     });
     let cancelled = false;
     let timer = 0;
@@ -366,7 +429,7 @@ export function IgrisPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [settings.engine, settings.igrisVoice, settings.kokoroVoice, settings.rate]);
+  }, [settings.engine, settings.igrisVoice, settings.kokoroVoice, settings.rate, settings.lang, settings.callMe, settings.replyStyle, settings.sttAccuracy]);
   const [showSettings, setShowSettings] = useState(() => new URLSearchParams(window.location.search).has('settings'));
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
   const [exiting, setExiting] = useState(false);
@@ -658,6 +721,70 @@ export function IgrisPage() {
       }
       return next;
     });
+  const enabledVoiceIds = catalog
+    ? new Set(catalog.packs.filter((p) => p.enabled).flatMap((p) => p.voices.map((v) => v.id)))
+    : null;
+  const availableIgrisVoices = IGRIS_VOICES.filter(([id]) => !enabledVoiceIds || enabledVoiceIds.has(id) || id === settings.igrisVoice);
+  const availableKokoroVoices = KOKORO_VOICES.filter(([id]) => !enabledVoiceIds || enabledVoiceIds.has(id) || id === settings.kokoroVoice);
+  const toggleVoicePack = async (packId: string) => {
+    if (!catalog || catalogBusy) return;
+    const next = catalog.enabled.includes(packId)
+      ? catalog.enabled.filter((id) => id !== packId)
+      : [...catalog.enabled, packId];
+    if (!next.length) {
+      setCatalogNote('Keep at least one voice pack enabled.');
+      return;
+    }
+    setCatalogBusy(true);
+    setCatalogNote('');
+    try {
+      const r = await fetch(`${hub()}/v1/igris/voice-catalog`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ packs: next }),
+      });
+      const data = (await r.json().catch(() => null)) as (VoiceCatalog & { detail?: string }) | null;
+      if (!r.ok || !data?.packs) throw new Error(data?.detail || `HTTP ${r.status}`);
+      setCatalog(data);
+      const enabled = new Set(data.packs.filter((p) => p.enabled).flatMap((p) => p.voices.map((v) => v.id)));
+      const cur = settingsRef.current;
+      if (cur.engine === 'kokoro' && !enabled.has(cur.kokoroVoice)) {
+        const first = KOKORO_VOICES.find(([id]) => enabled.has(id));
+        if (first) update({ kokoroVoice: first[0], lang: languageForVoice(first[0]) });
+      } else if (cur.engine === 'igris' && !enabled.has(cur.igrisVoice)) {
+        const first = IGRIS_VOICES.find(([id]) => enabled.has(id));
+        if (first) update({ igrisVoice: first[0], lang: languageForVoice(first[0]) });
+      }
+    } catch (e) {
+      setCatalogNote(`Could not update voices: ${(e as Error)?.message || e}`);
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+  const changeEngine = (engine: Settings['engine']) => {
+    if (engine === 'kokoro') {
+      const enabled = enabledVoiceIds;
+      if (enabled && !enabled.has(settings.kokoroVoice)) {
+        const first = KOKORO_VOICES.find(([id]) => enabled.has(id));
+        if (!first) {
+          setCatalogNote('Enable a voice pack with Kokoro voices below to use the local engine.');
+          return;
+        }
+        update({ engine: 'kokoro', kokoroVoice: first[0], lang: languageForVoice(first[0]) });
+        return;
+      }
+    } else if (engine === 'igris') {
+      const enabled = enabledVoiceIds;
+      if (enabled && !enabled.has(settings.igrisVoice)) {
+        const first = IGRIS_VOICES.find(([id]) => enabled.has(id));
+        if (first) {
+          update({ engine: 'igris', igrisVoice: first[0], lang: languageForVoice(first[0]) });
+          return;
+        }
+      }
+    }
+    update({ engine });
+  };
 
   // Igris's look (orb or humanoid) is saved on the server, so a voice command, this panel and the
   // Settings page agree. It is kept apart from the orb settings: switching must not restart the mic loop.
@@ -1252,10 +1379,8 @@ export function IgrisPage() {
     interrupt();
     stopPreview();
     const s = settingsRef.current;
-    const sample =
-      s.lang === 'hi-IN' && (s.engine !== 'kokoro' || s.kokoroVoice.startsWith('h'))
-        ? 'नमस्ते सर। यह मेरी आवाज़ का एक छोटा नमूना है।'
-        : 'Good evening, sir. This is how I sound.';
+    const voiceId = s.engine === 'igris' ? s.igrisVoice : s.engine === 'kokoro' ? s.kokoroVoice : s.browserVoice;
+    const sample = previewSample(s.engine, voiceId, s.lang);
     const ctrl = new AbortController();
     previewAbortRef.current = ctrl;
     setPreviewing(true);
@@ -2571,19 +2696,26 @@ export function IgrisPage() {
             <label>
               Language you speak
               <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
-                <option value="en-IN">English (India)</option>
-                <option value="en-GB">English (UK)</option>
-                <option value="en-US">English (US)</option>
-                <option value="hi-IN">Hindi (Igris replies in Hindi)</option>
+                {LANGUAGE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Desktop speech recognition
+              <select value={settings.sttAccuracy} onChange={(e) => update({ sttAccuracy: e.target.value as Settings['sttAccuracy'] })}>
+                <option value="fast">Fast (base model)</option>
+                <option value="accurate">Accurate (small model, slower)</option>
               </select>
             </label>
 
             <label>
               Voice engine
-              <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="igris">Igris — deep, metallic (Edge neural, internet)</option>
+              <select value={settings.engine} onChange={(e) => changeEngine(e.target.value as Settings['engine'])}>
+                <option value="igris">Igris - deep, metallic (Edge neural, internet)</option>
                 <option value="browser">Instant (browser neural voices)</option>
-                <option value="kokoro">Kokoro — local voices (Heart, Bella, George…)</option>
+                <option value="kokoro">Kokoro - local voices (offline)</option>
               </select>
             </label>
 
@@ -2593,7 +2725,7 @@ export function IgrisPage() {
                 <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
                   <option value="">Auto (best British voice)</option>
                   {voices
-                    .filter((v) => /^en/i.test(v.lang))
+                    .filter((v) => browserVoiceMatches(v.lang, settings.lang))
                     .map((v) => (
                       <option key={v.name} value={v.name}>
                         {v.name.replace(/^Microsoft /, '')} · {v.lang}
@@ -2609,19 +2741,19 @@ export function IgrisPage() {
                   onChange={(e) => {
                     const [kind, ...rest] = e.target.value.split(':');
                     const id = rest.join(':');
-                    if (kind === 'kokoro') update({ engine: 'kokoro', kokoroVoice: id });
-                    else update({ engine: 'igris', igrisVoice: id });
+                    if (kind === 'kokoro') update({ engine: 'kokoro', kokoroVoice: id, lang: languageForVoice(id) });
+                    else update({ engine: 'igris', igrisVoice: id, lang: languageForVoice(id) });
                   }}
                 >
                   <optgroup label="Igris — Edge neural (EN/FR/ES/IT/DE, needs internet)">
-                    {IGRIS_VOICES.map(([id, name]) => (
+                    {availableIgrisVoices.map(([id, name]) => (
                       <option key={id} value={`igris:${id}`}>
                         {name}
                       </option>
                     ))}
                   </optgroup>
                   <optgroup label="Kokoro — local (EN/FR/ES/IT/HI, offline)">
-                    {KOKORO_VOICES.map(([id, name]) => (
+                    {availableKokoroVoices.map(([id, name]) => (
                       <option key={id} value={`kokoro:${id}`}>
                         {name}
                       </option>
@@ -2649,6 +2781,45 @@ export function IgrisPage() {
                       : 'Uses your browser/Edge neural voices')}
               </span>
             </div>
+
+            {catalog && (
+              <div className="ig-voice-library">
+                <div className="ig-voice-library-head">
+                  <b>Voice packs</b>
+                  <span className="ig-voice-note">
+                    {catalog.downloading
+                      ? 'Downloading local voices...'
+                      : 'Enable more voices here. Local Kokoro voices download when enabled; Edge voices stream online.'}
+                  </span>
+                </div>
+                {catalog.packs.map((pack) => {
+                  const kokoroHere = pack.voices.filter((v) => v.engine === 'kokoro');
+                  const missing = kokoroHere.filter((v) => v.installed === false).length;
+                  return (
+                    <label key={pack.id} className="ig-voice-pack">
+                      <input
+                        type="checkbox"
+                        checked={pack.enabled}
+                        disabled={catalogBusy}
+                        onChange={() => void toggleVoicePack(pack.id)}
+                      />
+                      <span className="ig-voice-pack-body">
+                        <span><b>{pack.label}</b>{pack.recommended ? ' (recommended)' : ''} - {pack.description}</span>
+                        <span className="ig-voice-pack-voices">
+                          {pack.voices.map((v) => v.name).join(', ')}
+                          {kokoroHere.length > 0 && (
+                            <span className="ig-voice-pack-state">
+                              {' - '}{missing === 0 ? 'local files ready' : `${missing} local voice file${missing === 1 ? '' : 's'} not downloaded`}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+                {catalogNote && <span className="ig-voice-note" role="status">{catalogNote}</span>}
+              </div>
+            )}
 
             <label>
               Speaking speed <output>{settings.rate.toFixed(2)}×</output>
@@ -3240,6 +3411,13 @@ input[type=date].ig-field{color-scheme:dark}
 .ig-voice-preview{display:flex;align-items:center;gap:10px;margin:8px 0 2px;flex-wrap:wrap}
 .ig-voice-preview .ig-btn{flex:none}
 .ig-voice-note{font-size:11px;color:var(--muted);line-height:1.35}
+.ig-voice-library{margin:10px 0 4px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--sub) 18%,transparent);border-radius:10px;max-height:240px;overflow:auto}
+.ig-voice-library-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px}
+.ig-voice-pack{display:flex;align-items:flex-start;gap:8px;padding:5px 0;font-size:12px;cursor:pointer;line-height:1.35}
+.ig-voice-pack input{margin-top:2px}
+.ig-voice-pack-body{display:flex;flex-direction:column;gap:2px;color:var(--sub)}
+.ig-voice-pack-voices{font-size:11px;color:var(--muted)}
+.ig-voice-pack-state{color:var(--muted)}
 .ig-mini-btn{display:inline-grid;place-items:center;width:24px;height:24px;margin-left:6px;padding:0;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03);color:var(--muted);cursor:pointer}
 .ig-mini-btn:hover{color:var(--text);background:rgba(255,255,255,.08)}
 .ig-x{display:inline-grid;place-items:center;width:24px;height:24px;flex:none;padding:0;border:0;border-radius:8px;background:none;color:var(--muted);font-size:17px;line-height:1;cursor:pointer}

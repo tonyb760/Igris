@@ -9,6 +9,7 @@ it. Credentials come from GMAIL_ADDRESS / GMAIL_APP_PASSWORD (loaded from
 
 from __future__ import annotations
 
+import asyncio
 import email
 import imaplib
 import json
@@ -2458,6 +2459,51 @@ class _VoicePrefRequest(BaseModel):
     igris_voice: str = Field(default="", max_length=80)
     kokoro_voice: str = Field(default="", max_length=80)
     speed: float = 1.0
+    language: str | None = Field(default=None, max_length=12)
+    call_me: str | None = Field(default=None, max_length=64)
+    reply_style: str | None = Field(default=None, max_length=20)
+    stt_accuracy: str | None = Field(default=None, max_length=20)
+
+
+class _VoiceCatalogRequest(BaseModel):
+    packs: list[str] = Field(default_factory=list, max_length=32)
+
+
+def _schedule_kokoro_warm(app: Any, voice_id: str) -> None:
+    """Best-effort pre-warm when the selected voice engine is Kokoro."""
+    if getattr(app.state, "config", None) is None:
+        return
+    try:
+        from igris.server import api_routes
+
+        app.state.tts_warm_task = asyncio.create_task(
+            api_routes.warm_tts_backend(app, voice_id)
+        )
+    except Exception:  # noqa: BLE001 - warm-up must never break saving settings
+        logger.debug("Could not schedule Kokoro warm-up", exc_info=True)
+
+
+def _download_enabled_kokoro(voice_ids: list[str]) -> None:
+    try:
+        from igris import voice_catalog
+
+        voice_catalog.download_kokoro_voices(voice_ids)
+    except Exception:  # noqa: BLE001 - downloads are best effort
+        logger.debug("Kokoro voice download failed", exc_info=True)
+
+
+def _voice_downloads_pending(app: Any) -> bool:
+    tasks = getattr(app.state, "voice_download_tasks", None) or []
+    return any(not task.done() for task in tasks)
+
+
+def _voice_catalog_response(request: Request) -> dict[str, Any]:
+    from igris import igris_voice, voice_catalog
+
+    return voice_catalog.catalog_payload(
+        igris_voice.get_enabled_packs(),
+        downloading=_voice_downloads_pending(request.app),
+    )
 
 
 @igris_router.get("/v1/igris/voice-preference")
@@ -2469,16 +2515,64 @@ def igris_voice_preference_get(request: Request) -> dict[str, Any]:
 
 
 @igris_router.post("/v1/igris/voice-preference")
-def igris_voice_preference_set(req: _VoicePrefRequest, request: Request) -> dict[str, Any]:
+async def igris_voice_preference_set(
+    req: _VoicePrefRequest, request: Request
+) -> dict[str, Any]:
     _check(request, json_body=True)
     from igris import igris_voice
 
     try:
-        return igris_voice.set_voice_preference(
-            req.engine, req.igris_voice, req.kokoro_voice, req.speed
+        pref = igris_voice.set_voice_preference(
+            req.engine,
+            req.igris_voice,
+            req.kokoro_voice,
+            req.speed,
+            language=req.language,
+            call_me=req.call_me,
+            reply_style=req.reply_style,
+            stt_accuracy=req.stt_accuracy,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if pref.get("engine") == "kokoro":
+        _schedule_kokoro_warm(request.app, str(pref.get("kokoro_voice") or ""))
+    return pref
+
+
+@igris_router.get("/v1/igris/voice-catalog")
+def igris_voice_catalog_get(request: Request) -> dict[str, Any]:
+    _check(request)
+    return _voice_catalog_response(request)
+
+
+@igris_router.post("/v1/igris/voice-catalog")
+async def igris_voice_catalog_set(
+    req: _VoiceCatalogRequest, request: Request
+) -> dict[str, Any]:
+    _check(request, json_body=True)
+    from igris import igris_voice, voice_catalog
+
+    try:
+        selected = igris_voice.set_enabled_packs(req.packs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    missing = [
+        vid
+        for vid in voice_catalog.kokoro_voice_ids_for_packs(selected)
+        if not voice_catalog.kokoro_voice_installed(vid)
+    ]
+    if missing and getattr(request.app.state, "config", None) is not None:
+        tasks = getattr(request.app.state, "voice_download_tasks", None)
+        if tasks is None:
+            tasks = []
+            request.app.state.voice_download_tasks = tasks
+        tasks[:] = [task for task in tasks if not task.done()]
+        tasks.append(
+            asyncio.create_task(
+                asyncio.to_thread(_download_enabled_kokoro, missing)
+            )
+        )
+    return _voice_catalog_response(request)
 
 
 @igris_router.get("/v1/igris/actions")

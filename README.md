@@ -116,7 +116,7 @@ Prefer a classic installer wizard? Download the latest unsigned `IgrisSetup.exe`
 .\dist\IgrisSetup.exe
 ```
 
-The wizard asks **"How should Igris think?"** - choose **Local Ollama** (it downloads Ollama + `qwen3.5:2b` for you), and/or tick any number of direct providers and paste each API key on its own page. Everything is saved to `~/.igris/cloud-keys.env`.
+The wizard asks **"How should Igris think?"** - choose **Local Ollama** (it downloads Ollama + `qwen3.5:2b` for you), and/or tick any number of direct providers and paste each API key on its own page. Everything is saved to `~/.igris/cloud-keys.env`. The **Voices** page lets you pick voice packs: **English - recommended** is ticked by default (Heart, Bella, Nicole, Emma, George + Christopher, Andrew, Oliver, Ava, Hollie), and you can add extra English, French, Spanish, Italian, German or Hindi packs; more can be enabled or downloaded later in **Settings > Voice**.
 
 Then launch **Igris** from the Start Menu/Desktop (or double-click **`Start Igris.cmd`**) and say:
 
@@ -166,8 +166,8 @@ Drop `--group desktop-native` if Rust/MSVC Build Tools are not installed - every
 
 ### Windows installer details
 
-- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), rebuilds the HUD with `npm` when Node.js 24+ is available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
-- `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.1`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
+- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 24+ is available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
+- `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Its **Voices** page selects voice packs (English recommended is ticked; optional French, Spanish, Italian, German, Hindi and extra English packs can be enabled later in Settings > Voice). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.4`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
 - Uninstall with Windows Apps or `scripts\install\Uninstall-Igris.ps1`; it keeps `~/.igris` and `Documents\Knowledge Base` unless you pass `-PurgeData`.
 - Setup progress/errors are logged to `~/.igris/install.log` (and `install-uv.err.log` beside it).
 - Reconfigure the brain later without reinstalling:
@@ -210,6 +210,9 @@ Then open **http://localhost:5173/igris**.
 | Installer could not download Ollama or the model | Finish the install, then install Ollama from https://ollama.com/download and run `ollama pull qwen3.5:2b`; or re-run `Install-Igris.ps1 -ConfigureBrainOnly -Provider ollama`. |
 | Settings > AI Models shows no models for a provider | The provider's model-list endpoint may be rate-limited or incompatible with your key; type the model ID manually under **Use a custom model ID** and click **Use model**. Keys and the active model are saved in `~/.igris/cloud-keys.env`. |
 | `IgrisSetup.exe` fails or Igris won't launch after install | Check `~/.igris/install.log` (and `install-uv.err.log` beside it) for the setup step that failed; the installer needs `uv` and Node.js 22+ on `PATH` and writes `.venv` into `%LOCALAPPDATA%\Programs\Igris`. |
+| Some voices are missing from the Voice list | Enable their **Voice packs** in **Settings > Voice** (for example French, Spanish, Italian, German, Hindi or English extra). Kokoro local voices download their small voice files when a pack is enabled; Edge voices stream online. |
+| Desktop mic mishears words | In **Settings > Voice**, set **Desktop speech recognition** to **Accurate (small model, slower)**; the fast default is `base.en` (about 4x faster). You can also set `IGRIS_DESKTOP_STT=small` and add comma-separated `IGRIS_STT_HOTWORDS` before launching Igris. |
+| Non-English replies or desktop voice sound wrong | Pick the matching voice and **Language you speak** (selecting a voice also switches the language automatically). On the desktop app the first non-English command downloads the multilingual Whisper `base` model; choose **Accurate** for `small`. Edge voices need internet; Kokoro local voices work offline after their first download. |
 | Slow first local reply | Normal: the local model loads into memory once, then stays warm. |
 | `igris gui` won't start after an update | Close any open `igris chat` window and run `uv sync` again. |
 
@@ -290,7 +293,9 @@ Use `IGRIS_BRAIN_MODEL=<model-id>` to override any provider's default model. If 
 
 ## Voices
 
-Choose the voice engine and voice in **Settings → Voice**, then use **Preview voice** to audition it before speaking. Picking a Kokoro voice automatically switches the engine to **Kokoro (local)**; picking an Edge voice switches to **Igris (Edge neural)**. The selection is saved in `~/.igris/voice.json` and applies to both the HUD and the desktop app's spoken replies.
+Choose the voice engine and voice in **Settings → Voice**, then use **Preview voice** to audition it before speaking. Picking a Kokoro voice automatically switches the engine to **Kokoro (local)**; picking an Edge voice switches to **Igris (Edge neural)**. Picking any voice also switches **Language you speak** to that voice's language, and **Preview voice** speaks a sample in the selected voice's own language.
+
+Voices are grouped into **voice packs**. The installer ticks **English - recommended** by default (the highest-rated English voices) and includes optional French, Spanish, Italian, German, Hindi and extra English packs; tick any you want during setup. Later, open **Settings → Voice → Voice packs** to enable more packs: local Kokoro voice files download when enabled (the Kokoro model loads on first use), while Edge neural voices stream from the internet with nothing to install. The enabled packs, engine, voice, speed and language are saved in `~/.igris/voice.json` and shared with the desktop app.
 
 | Engine | Network | Voice list |
 |---|---|---|
@@ -322,7 +327,9 @@ Choose the voice engine and voice in **Settings → Voice**, then use **Preview 
 | Spanish | Dora — female; Alex, Santa — male |
 | Italian | Sara — female; Nicola — male |
 
-Kokoro's quality grades come from its official `VOICES.md`. The Hindi/English voices use the existing language setting; the French, Spanish, Italian and German voices are available for multilingual replies and previews. The **Language you speak** setting still controls reply language/instructions and recognition language (English variants and Hindi).
+Kokoro's quality grades come from its official `VOICES.md`. Kokoro has **no German voices**; German uses the Edge presets above.
+
+**Languages:** **Language you speak** supports English (India/UK/US), Hindi, French, Spanish, Italian and German. It controls the reply language instruction, the HUD's browser speech recognition and the browser voice list, and is shared with the desktop app: the desktop prompt replies in that language and its local Whisper recognition uses the matching language model (`base.en`/`base` for Fast, `small.en`/`small` for Accurate; `IGRIS_DESKTOP_STT` still overrides the model and `IGRIS_STT_HOTWORDS` adds custom words). The first non-English desktop command downloads the multilingual Whisper model.
 
 <details>
 <summary><b>Voice IDs</b> (for configs and troubleshooting)</summary>
@@ -335,7 +342,7 @@ Kokoro's quality grades come from its official `VOICES.md`. The Hindi/English vo
 
 `af_heart` *(best)*, `af_bella`, `af_nicole`, `af_sarah`, `bf_emma`, `bf_isabella`, `am_fenrir`, `am_michael`, `am_puck`, `am_adam`, `bm_george`, `bm_fable`, `bm_lewis`, `hf_alpha`, `hm_omega`, `ff_siwis`, `ef_dora`, `em_alex`, `em_santa`, `if_sara`, `im_nicola`
 
-The selected engine/voice/speed is stored in `~/.igris/voice.json` and shared by the HUD and desktop app. The legacy `IGRIS_VOICE` environment variable sets only the initial default Edge voice when no `voice.json` exists.
+The selected engine/voice/speed, language, call name, reply style, desktop recognition accuracy and enabled voice packs are stored in `~/.igris/voice.json` and shared by the HUD and desktop app. The legacy `IGRIS_VOICE` environment variable sets only the initial default Edge voice when no `voice.json` exists.
 
 </details>
 

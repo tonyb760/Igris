@@ -6,7 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.4] - Unreleased
+
+### Added
+
+- **Installer voice packs.** The Windows installer now has a **Voices** page with recommended English voices ticked by default and optional French, Spanish, Italian, German, Hindi and extra English packs. Selected Kokoro voice files are downloaded during setup; Edge voices stream online.
+- **Voice packs in Settings -> Voice.** Enable more packs later; local Kokoro voice files download when enabled. Voices not in an enabled pack are hidden from the Voice dropdown.
+- **French, Spanish, Italian and German voices** (Edge neural) plus French, Spanish, Italian and Hindi Kokoro local voices. Preview now speaks a sample in the selected voice's own language.
+- **Language support.** **Language you speak** adds French, Spanish, Italian and German alongside English variants and Hindi; selecting a voice also switches the language. The language, call name, reply style and desktop recognition accuracy sync to the desktop app, which uses a matching reply prompt and multilingual Whisper model for non-English languages.
+- **Desktop speech recognition setting:** Fast (`base.en`/`base`) or Accurate (`small.en`/`small`, slower). `IGRIS_DESKTOP_STT` still overrides the model and `IGRIS_STT_HOTWORDS` adds custom words.
+- **Kokoro pre-warm.** Selecting a Kokoro voice loads the local model/pipeline in the background so the first reply is faster.
+
+### Changed
+
+- Desktop app starts the Vite HUD only after the API is healthy, removing startup proxy errors and failed initial HUD requests.
+- Desktop follows the HUD voice selection from `~/.igris/voice.json` / `/v1/igris/events` (including Kokoro local voices via `/v1/speech/synthesize`).
+
+### Fixed
+
+- **Preview voice** now uses the selected voice's language instead of the UI language setting; selecting a non-English voice previews in that language.
+- **Desktop wake-word false triggers:** wake candidates now require ~320 ms of real speech energy and are confirmed by the stronger base speech model; candidate wakes are ignored while Igris is speaking or just after.
+- Desktop wake confirmations are logged (`Wake confirmed` / `Wake ignored (not confirmed)`) for troubleshooting.
+- Rebuilt `~/.igris/voice.json` preference validation for language, call name, reply style, speech recognition accuracy and voice packs; existing files remain backward compatible (missing packs mean all packs).
+
+## [1.0.3] - 2026-12-21
+
+### Fixed
+
+- Desktop-mic transcript history, Talon pill visibility, Humanoid Talk/Talon controls and collapsible Type bar.
+- Talon accuracy, active AI Models selection, immediate model switching, Esc-twice stop, stuck-run/`[DONE]`/timeout recovery, and silent action-only Talon commands.
+- Documented Windows microphone recommendation and unsigned installer guidance.
+
+---
+
 ## [Unreleased]
+
 
 ### Added
 

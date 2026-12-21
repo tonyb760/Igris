@@ -1,6 +1,6 @@
 ; Inno Setup script for Igris. Compile with scripts\install\build_installer.ps1
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.1"
+  #define MyAppVersion "1.0.4"
 #endif
 #define MyAppName "Igris"
 #define MyAppPublisher "Igris"
@@ -58,7 +58,7 @@ Name: "autostart"; Description: "Start Igris when Windows starts"; GroupDescript
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Igris"; ValueData: """{app}\.venv\Scripts\pythonw.exe"" -m igris.igris_desktop"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\install\Install-Igris.ps1"" -SourceDir ""{app}"" -InstallDir ""{app}"" -NoLaunch -AppVersion ""{#MyAppVersion}"" -SetupConfigFile ""{tmp}\igris-brain-setup.txt"""; StatusMsg: "Finishing Igris setup (Python env, HUD, AI brains - Ollama download can take a few minutes)..."; Flags: waituntilterminated runhidden
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\install\Install-Igris.ps1"" -SourceDir ""{app}"" -InstallDir ""{app}"" -NoLaunch -AppVersion ""{#MyAppVersion}"" -SetupConfigFile ""{tmp}\igris-brain-setup.txt"" -VoiceConfigFile ""{tmp}\igris-voice-setup.txt"""; StatusMsg: "Finishing Igris setup (Python env, HUD, AI brains - Ollama download can take a few minutes)..."; Flags: waituntilterminated runhidden
 Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m igris.igris_desktop --open"; WorkingDir: "{app}"; Description: "Launch Igris"; Flags: postinstall nowait skipifsilent; Check: CanLaunchIgris
 
 [Code]
@@ -80,6 +80,7 @@ var
   OpenRouterPage: TInputQueryWizardPage;
   NvidiaPage: TInputQueryWizardPage;
   CustomPage: TInputQueryWizardPage;
+  VoicePage: TInputOptionWizardPage;
 
 function MakeKeyPage(AfterID: Integer; ProviderLabel, DefaultModel: String; IncludeBase: Boolean): TInputQueryWizardPage;
 begin
@@ -136,6 +137,19 @@ begin
   OpenRouterPage := MakeKeyPage(DeepSeekPage.ID, 'OpenRouter', 'nvidia/nemotron-3.5-lightning:free', False);
   NvidiaPage := MakeKeyPage(OpenRouterPage.ID, 'NVIDIA', 'nvidia/nemotron-3.5-lightning-30b-a3b', False);
   CustomPage := MakeKeyPage(NvidiaPage.ID, 'Custom (OpenAI-compatible)', '', True);
+
+  VoicePage := CreateInputOptionPage(CustomPage.ID,
+    'Voices', 'Which voice packs should Igris set up?',
+    'Recommended voices are ticked. You can enable or download more voices later in Settings > Voice. Edge voices stream online; Kokoro local voices are downloaded during setup.',
+    False, True);
+  VoicePage.Add('English - recommended: Heart, Bella, Nicole, Emma, George (Kokoro local) + Christopher, Andrew, Oliver, Ava, Hollie (Edge online)');
+  VoicePage.Add('English - extra voices: 15 more Kokoro + Edge voices (weaker or additional accents)');
+  VoicePage.Add('French - Siwis (Kokoro local) + Yves, Yvette (Edge online)');
+  VoicePage.Add('Spanish - Dora, Alex, Santa (Kokoro local) + Alvaro, Elvira, Ximena (Edge online)');
+  VoicePage.Add('Italian - Sara, Nicola (Kokoro local) + Diego, Isabella (Edge online)');
+  VoicePage.Add('German - Christoph, Tanja (Edge online; Kokoro has no German voices)');
+  VoicePage.Add('Hindi - Alpha, Omega (Kokoro local)');
+  VoicePage.Values[0] := True;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -238,6 +252,26 @@ begin
   Lines.Add(Name + '.model=' + Trim(Page.Values[1]));
   if IncludeBase then
     Lines.Add(Name + '.base_url=' + Trim(Page.Values[2]));
+end;
+
+procedure SaveVoiceConfig;
+var
+  Lines: TStringList;
+begin
+  Lines := TStringList.Create;
+  try
+    if VoicePage.Values[0] then Lines.Add('en-core');
+    if VoicePage.Values[1] then Lines.Add('en-extra');
+    if VoicePage.Values[2] then Lines.Add('fr');
+    if VoicePage.Values[3] then Lines.Add('es');
+    if VoicePage.Values[4] then Lines.Add('it');
+    if VoicePage.Values[5] then Lines.Add('de');
+    if VoicePage.Values[6] then Lines.Add('hi');
+    if Lines.Count = 0 then Lines.Add('en-core');
+    Lines.SaveToFile(ExpandConstant('{tmp}\igris-voice-setup.txt'));
+  finally
+    Lines.Free;
+  end;
 end;
 
 procedure SaveBrainConfig;
@@ -365,5 +399,6 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   SaveBrainConfig;
+  SaveVoiceConfig;
   Result := '';
 end;

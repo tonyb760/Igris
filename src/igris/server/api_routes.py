@@ -1072,13 +1072,12 @@ async def speech_health(request: Request):
 _MAX_TTS_CHARS = 5000
 
 
-async def _resolve_tts_backend(request: Request):
+async def _ensure_tts_backend(app):
     """Return a healthy TTS backend, resolved once and cached on app state.
 
-    Backends load models on construction, so this stays lazy: a server whose
-    users never ask for audio never pays for it.
+    Backends load models on construction, so this stays lazy unless the user
+    selects a local voice (which schedules a background warm-up).
     """
-    app = request.app
     if getattr(app.state, "tts_resolved", False):
         return getattr(app.state, "tts_backend", None)
 
@@ -1116,6 +1115,26 @@ async def _resolve_tts_backend(request: Request):
         app.state.tts_backend = backend
         app.state.tts_resolved = True
     return backend
+
+
+async def _resolve_tts_backend(request: Request):
+    return await _ensure_tts_backend(request.app)
+
+
+async def warm_tts_backend(app, voice_id: str = "") -> bool:
+    """Load the TTS backend and selected Kokoro voice/pipeline in the background."""
+    backend = await _ensure_tts_backend(app)
+    if backend is None:
+        return False
+    warm = getattr(backend, "warm", None)
+    if not callable(warm):
+        return True
+    try:
+        await asyncio.to_thread(warm, voice_id)
+        return True
+    except Exception:  # noqa: BLE001 - warm-up is best effort; first use retries
+        logger.debug("TTS warm-up failed", exc_info=True)
+        return False
 
 
 def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:

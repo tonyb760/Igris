@@ -21,6 +21,7 @@ param(
     [string]$Model = "",
     [string]$ApiBase = "",
     [string]$SetupConfigFile = "",
+    [string]$VoiceConfigFile = "",
     [string]$ConfigDir = (Join-Path $env:USERPROFILE ".igris"),
     [string]$AppVersion = "",
     [switch]$StartWithWindows,
@@ -503,13 +504,64 @@ function Invoke-BrainSetup {
     }
 }
 
+$KnownVoicePacks = @("en-core", "en-extra", "fr", "es", "it", "de", "hi")
+
+function Resolve-VoicePacks {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path $Path)) { return @() }
+    $packs = @()
+    foreach ($line in @(Get-Content -Path $Path)) {
+        $name = "$line".Trim().ToLower()
+        if (-not $name) { continue }
+        if (($KnownVoicePacks -contains $name) -and ($packs -notcontains $name)) { $packs += $name }
+    }
+    return $packs
+}
+
+function Invoke-VoiceSetup {
+    param([string]$SelectionFile, [string]$InstallDir, [string]$ConfigDir, [string]$PythonExe)
+    $packs = @(Resolve-VoicePacks -Path $SelectionFile)
+    if ($packs.Count -eq 0) {
+        Say "Voice packs: no installer selection; leaving voice settings unchanged."
+        return
+    }
+    if (-not (Test-Path $PythonExe)) {
+        Say "Voice packs: Python env not ready; skipping local voice download."
+        return
+    }
+    $voiceJson = Join-Path $ConfigDir "voice.json"
+    $packList = $packs -join ","
+    Write-InstallLog "Applying voice packs: $packList -> $voiceJson"
+    try {
+        $srcDir = Join-Path $InstallDir "src"
+        $prevPyPath = $env:PYTHONPATH
+        if ($prevPyPath) { $env:PYTHONPATH = "$srcDir;$prevPyPath" } else { $env:PYTHONPATH = $srcDir }
+        try {
+            $out = & $PythonExe -m igris.voice_catalog apply --packs $packList --config-file $voiceJson 2>&1
+            $voiceCode = $LASTEXITCODE
+        } finally {
+            if ($null -eq $prevPyPath) { Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue }
+            else { $env:PYTHONPATH = $prevPyPath }
+        }
+        if ($voiceCode -ne 0) { throw "voice_catalog exited $voiceCode" }
+        Write-InstallLog ("Voice setup output: " + (($out | Out-String).Trim()))
+        Say "Voice packs ready: $packList (local Kokoro voices downloaded; more can be enabled in Settings > Voice)."
+        foreach ($line in @($out)) {
+            if ("$line" -match 'failed|Warning|Error') { Write-Warning "$line" }
+        }
+    } catch {
+        Write-Warning "Could not apply voice packs: $($_.Exception.Message). You can enable voices later in Settings > Voice."
+        Write-InstallLog ("Voice setup warning: " + ($_ | Out-String).Trim())
+    }
+}
+
 if (-not (Test-Path (Join-Path $SourceDir "pyproject.toml"))) { throw "No pyproject.toml in $SourceDir" }
 if (-not (Test-Path (Join-Path $SourceDir "src\igris"))) { throw "No src\igris in $SourceDir" }
 
 if ($DryRun) {
     Say "Would install from: $SourceDir"
     Say "Install folder: $InstallDir"
-    Say "Steps: copy files, create Python env with uv, build HUD (npm), create Documents\Knowledge Base, shortcuts, optional Start with Windows, launch Igris."
+    Say "Steps: copy files, create Python env with uv, download chosen voice packs, build HUD (npm), create Documents\Knowledge Base, shortcuts, optional Start with Windows, launch Igris."
     if ($Provider -eq "ollama") {
         $dryModel = $Model
         if (-not $dryModel) { $dryModel = $OllamaDefaultModel }
@@ -605,6 +657,7 @@ if ($docs) { New-Item -ItemType Directory -Force -Path (Join-Path $docs "Knowled
 
 $choice = Resolve-BrainSetup -ProviderName $Provider -Key $ApiKey -ModelName $Model -Base $ApiBase -SetupFile $SetupConfigFile
 Invoke-BrainSetup -Choice $choice -TargetPath $ConfigPath
+Invoke-VoiceSetup -SelectionFile $VoiceConfigFile -InstallDir $InstallDir -ConfigDir $ConfigDir -PythonExe $py
 
 $shell = New-Object -ComObject WScript.Shell
 $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Igris.lnk"

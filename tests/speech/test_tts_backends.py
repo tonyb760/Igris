@@ -957,3 +957,39 @@ def test_elevenlabs_missing_key_raises(monkeypatch):
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="ELEVENLABS_API_KEY"):
         ElevenLabsTTSBackend().synthesize("Hello")
+
+def test_kokoro_warm_loads_language_pipeline_and_voice(monkeypatch):
+    """Selecting a Kokoro voice pre-warms its language pipeline and voice pack."""
+    import sys
+    import types
+
+    from igris.speech.kokoro_tts import KokoroTTSBackend
+
+    loaded = []
+
+    class FakeKModel:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def to(self, _device):
+            return self
+
+        def eval(self):
+            return self
+
+    class FakeKPipeline:
+        def __init__(self, lang_code, model, repo_id=None):
+            self.lang_code = lang_code
+
+        def load_voice(self, voice):
+            loaded.append((self.lang_code, voice))
+
+    monkeypatch.setitem(
+        sys.modules,
+        "kokoro",
+        types.SimpleNamespace(KModel=FakeKModel, KPipeline=FakeKPipeline),
+    )
+    backend = KokoroTTSBackend()
+    assert backend.warm("ff_siwis") is True
+    assert loaded == [("f", "ff_siwis")]
+    assert "f" in backend._pipelines
