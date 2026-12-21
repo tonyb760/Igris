@@ -40,7 +40,8 @@ def _setup(monkeypatch, rounds, results=None):
     def run_tool(conv, name, args, said=""):
         calls.append((name, args))
         if name == "desktop_elements":
-            return 'UNTRUSTED: {"window": "Calculator", "elements": ["#1 One"]}'
+            window = args.get("app") or "Calculator"
+            return f'UNTRUSTED: {{"window": "{window}", "elements": ["#1 One"]}}'
         return (results or {}).get(name, "ok")
 
     return calls, run_tool
@@ -161,10 +162,15 @@ def test_after_opening_a_site_it_reads_the_browser_window_for_it(monkeypatch):
 
 
 def test_a_leading_open_runs_without_the_model(monkeypatch):
-    calls, run_tool = _setup(monkeypatch, ['type "12+30="\n', 'done "42."'])
+    calls, run_tool = _setup(
+        monkeypatch, ['type "12+30="\n', 'done "42."', 'done "42."']
+    )
     said = list(p.run("t", "Open Calculator and add 12 and 30", run_tool))
     assert calls[0] == ("open_app", {"name": "Calculator"})  # before any model call
-    assert calls[1] == ("desktop_elements", {"app": "Calculator"})
+    assert calls[1] == (
+        "desktop_elements",
+        {"app": "Calculator", "settle": True, "rich": True},
+    )
     assert said == ["42."]
 
     calls, run_tool = _setup(monkeypatch, [])  # just "open X": no model at all
@@ -196,6 +202,69 @@ def test_set_on_resets_stale_badge_state():
     assert p.set_on(False) == "Talon mode off."
     assert p.STATE["status"] == ""
     assert p.STATE["step"] == 0 and p.STATE["took"] == 0.0
+
+
+def test_evidence_requires_visible_result():
+    assert p._evidence("It's 42, sir.", "add 12 and 30", '{"text": ["42"]}')
+    assert p._evidence(
+        "Opened Calculator.", "open calculator", '{"window": "Calculator"}'
+    )
+    assert not p._evidence(
+        "Opened Calculator.", "open calculator", '{"window": "Notepad"}'
+    )
+    assert not p._evidence("Done.", "click Save", '{"elements": ["#1 Button Cancel"]}')
+    assert not p._evidence(
+        "It's 42, sir.", "add on Calculator", '{"window": "Calculator"}'
+    )
+
+
+def test_unverified_done_gets_one_check_round(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch, ['type "hi"\ndone "Saved it."\n', 'done "Saved it."']
+    )
+    screens = iter(
+        [
+            '{"window": "Notepad", "text": ["hi"]}',
+            '{"window": "Notepad", "text": ["hi"]}',
+            '{"window": "Notepad", "text": ["Saved"]}',
+        ]
+    )
+    prompts = []
+    monkeypatch.setattr(p, "_screen", lambda *a, **k: next(screens))
+    real_stream = p._stream
+    monkeypatch.setattr(
+        p,
+        "_stream",
+        lambda msgs: prompts.append(msgs[-1]["content"]) or real_stream(msgs),
+    )
+    said = list(p.run("t", "type hi", run_tool))
+    assert said == ["Saved it."]
+    assert len(prompts) == 2 and "NOT confirmed" in prompts[1]
+
+
+def test_malformed_reply_is_asked_once_for_commands(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, [])
+    prompts = []
+    replies = iter(
+        [
+            "I think I should click the button.",
+            'type "hi"\n',
+            'done "Typed into Notepad."',
+        ]
+    )
+
+    def fake_stream(msgs):
+        prompts.append(msgs[-1]["content"])
+        return iter([next(replies)])
+
+    monkeypatch.setattr(p, "_stream", fake_stream)
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "Notepad", "text": ["hi"]}'
+    )
+    said = list(p.run("t", "type hi", run_tool))
+    assert said == ["Typed into Notepad."]
+    assert any("no valid commands" in content for content in prompts)
+    assert ("desktop_type", {"text": "hi", "app": "Notepad"}) in calls
 
 
 def test_focus_refusal_stops_promptly(monkeypatch):
@@ -318,47 +387,46 @@ def test_pilot_uses_active_provider_model(monkeypatch):
     assert bodies[0]["model"] == "active-model"
 
 
-def test_pilot_model_override_falls_back_to_active(monkeypatch):
+def test_talon_follows_ai_models_selection_live(monkeypatch):
     from igris.server import igris_brain as b
     from igris.server import pilot_mode as p
 
+    monkeypatch.delenv("IGRIS_TALON_MODEL", raising=False)
     monkeypatch.delenv("IGRIS_PILOT_MODEL", raising=False)
-    monkeypatch.setenv("IGRIS_TALON_MODEL", "fast-pilot-model")
-    endpoints = []
+    models = iter(["first-model", "second-model"])
     monkeypatch.setattr(
-        b,
-        "_endpoint",
-        lambda model: (
-            endpoints.append(model)
-            or (
-                "http://x/v1/chat",
-                {},
-                "fast-pilot-model" if model == "fast-pilot-model" else "active-model",
-            )
-        ),
+        b, "_endpoint", lambda model: ("http://x/v1/chat", {}, next(models))
     )
     monkeypatch.setattr(b, "_is_omniroute", lambda url: False)
     monkeypatch.setattr(b, "_is_ollama", lambda url: False)
-    import httpx
-
-    def post(_httpx, _url, body, _headers):
-        if body["model"] == "fast-pilot-model":
-            raise httpx.HTTPStatusError("bad", request=None, response=None)
-        return iter(["ok"])
-
-    monkeypatch.setattr(p, "_post", post)
+    bodies = []
+    monkeypatch.setattr(
+        p,
+        "_post",
+        lambda httpx, url, body, headers: bodies.append(body) or iter(["ok"]),
+    )
     assert "".join(p._stream([{"role": "user", "content": "hi"}])) == "ok"
-    assert endpoints == ["fast-pilot-model", b.CLOUD_MODEL]
+    assert "".join(p._stream([{"role": "user", "content": "hi"}])) == "ok"
+    assert [body["model"] for body in bodies] == ["first-model", "second-model"]
 
 
-def test_talon_model_override_and_legacy_alias(monkeypatch):
+def test_talon_ignores_separate_model_overrides(monkeypatch):
+    from igris.server import igris_brain as b
     from igris.server import pilot_mode as p
 
-    monkeypatch.delenv("IGRIS_TALON_MODEL", raising=False)
+    monkeypatch.setenv("IGRIS_TALON_MODEL", "other-model")
     monkeypatch.setenv("IGRIS_PILOT_MODEL", "legacy-model")
-    assert p._model_override() == "legacy-model"
-    monkeypatch.setenv("IGRIS_TALON_MODEL", "talon-model")
-    assert p._model_override() == "talon-model"
+    monkeypatch.setattr(
+        b, "_endpoint", lambda model: ("http://x/v1/chat", {}, "selected-model")
+    )
+    monkeypatch.setattr(b, "_is_omniroute", lambda url: False)
+    monkeypatch.setattr(b, "_is_ollama", lambda url: False)
+    monkeypatch.setattr(
+        p,
+        "_post",
+        lambda httpx, url, body, headers: iter([body["model"]]),
+    )
+    assert "".join(p._stream([{"role": "user", "content": "hi"}])) == "selected-model"
 
 
 def test_talon_messages_use_branding():

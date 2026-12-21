@@ -624,13 +624,14 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
     return els
 
 
-def _texts(win: Any, limit: int = 15) -> list[str]:
+def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
     """Short text the window shows (Calculator's "Display is 42", a dialog's message):
-    the controls list only has things to click, so results would be invisible."""
+    the controls list only has things to click, so results would be invisible.
+    *browser* also walks a browser page's text for Talon, which reads only UIA."""
     import uiautomation as auto
 
     if (
-        win.ClassName == "Chrome_WidgetWin_1"
+        win.ClassName == "Chrome_WidgetWin_1" and not browser
     ):  # a browser page: the browser tools read it
         return []
     out: list[str] = []
@@ -791,22 +792,131 @@ def shown_name(app: str, n: Any) -> str:
     return shown[n - 1].name if isinstance(n, int) and 1 <= n <= len(shown) else ""
 
 
+_SETTLE_MIN_S = 0.12  # let the action register before checking the screen
+_SETTLE_STABLE_S = 0.16  # controls unchanged this long = settled
+_SETTLE_MAX_S = 1.2
+
+
+def _focused_info() -> dict[str, Any]:
+    """The focused control's name/type and value (never a password value)."""
+    try:
+        import uiautomation as auto
+
+        focused = auto.GetFocusedControl()
+        if focused is None:
+            return {}
+        kind = (focused.ControlTypeName or "").removesuffix("Control")
+        name = (focused.Name or "").strip()[:80]
+        info: dict[str, Any] = {}
+        if kind:
+            info["type"] = kind
+        if name:
+            info["name"] = name
+        if getattr(focused, "IsPassword", False):
+            info["password"] = True
+            return info
+        try:
+            pattern = (
+                focused.GetValuePattern()
+                if hasattr(focused, "GetValuePattern")
+                else focused.GetPattern(auto.PatternId.ValuePattern)
+            )
+            value = pattern.Value if pattern is not None else ""
+        except Exception:  # noqa: BLE001 - most controls have no value pattern
+            value = ""
+        if value:
+            info["value"] = str(value).strip()[:200]
+        return info
+    except Exception:  # noqa: BLE001 - focused control can vanish mid-read
+        return {}
+
+
+def _settle_window(app: str, win: Any) -> tuple[Any, list[_El] | None]:
+    """Wait until the target/active window's visible controls stop changing.
+
+    After an action, a dialog can open and take the foreground: for the active
+    window (empty *app*) this follows the new foreground window so Talon reads
+    the new screen instead of the stale one."""
+    start = time.monotonic()
+    time.sleep(_SETTLE_MIN_S)
+    last = None
+    last_els: list[_El] | None = None
+    stable_since = time.monotonic()
+    current = win
+    while time.monotonic() - start < _SETTLE_MAX_S:
+        if not app:
+            try:
+                current = _window("") or current
+            except Exception:  # noqa: BLE001 - window vanished mid-read
+                pass
+        try:
+            snap = _snapshot(current, fresh=True)
+            sig = (
+                current.NativeWindowHandle,
+                [(e.name, e.type, e.x, e.y) for e in snap],
+            )
+            last_els = snap
+        except Exception:  # noqa: BLE001 - window closing
+            return current, last_els
+        now = time.monotonic()
+        if sig != last:
+            last = sig
+            stable_since = now
+        elif now - stable_since >= _SETTLE_STABLE_S:
+            return current, last_els
+        time.sleep(0.08)
+    return current, last_els
+
+
+def _norm_label(text: str) -> str:
+    text = (text or "").replace("&", " ").strip().lower()
+    text = re.sub(r"(?:\.{3}|\u2026)$", "", text).strip()
+    return re.sub(r"\s+", " ", text)
+
+
+_TYPE_RANK = {
+    "Button": 0,
+    "SplitButton": 1,
+    "Hyperlink": 2,
+    "MenuItem": 3,
+    "TabItem": 4,
+    "CheckBox": 5,
+    "RadioButton": 6,
+    "Edit": 7,
+    "ComboBox": 8,
+    "ListItem": 9,
+    "TreeItem": 10,
+    "Document": 11,
+    "Heading": 12,
+}
+
+
 def _find(win: Any, name: str) -> _El | None:
-    want = name.lower().strip()
-    for fresh in (False, True):
-        exact = partial = None
-        for el in _snapshot(win, fresh=fresh):
-            label = el.name.lower().strip()
-            if label == want:
-                exact = el
-                break
-            if want in label and (partial is None or len(label) < len(partial.name)):
-                partial = el  # the tightest match: a link, not the list holding it
-        # A partial match only from a fresh read: a saved list from before the last
-        # click still says "Unmute" when the user now wants "Mute".
-        if exact or (partial and fresh):
-            return exact or partial
-    return None
+    """Find an item by visible name from a fresh read (never a stale cache).
+
+    Exact names win; then the tightest partial match, with action controls
+    preferred over text fields/containers/headings when duplicate names exist."""
+    want = _norm_label(name)
+    if not want:
+        return None
+    best_key: tuple[int, int, int, int] | None = None
+    best: _El | None = None
+    for index, el in enumerate(_snapshot(win, fresh=True)):
+        label = _norm_label(el.name)
+        if not label:
+            continue
+        if label == want:
+            tier = 0
+        elif want in label:
+            tier = 1
+        elif len(label) >= 3 and label in want:
+            tier = 2
+        else:
+            continue
+        key = (tier, _TYPE_RANK.get(el.type, 20), len(label), index)
+        if best_key is None or key < best_key:
+            best_key, best = key, el
+    return best
 
 
 # -- tools -------------------------------------------------------------------------
@@ -833,10 +943,21 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return f"I can't see a window for {app}. Is it open?"
 
         if name == "desktop_elements":
-            shown = _SHOWN[win.NativeWindowHandle] = _elements(win)
+            rich = bool(args.get("rich"))  # Talon: more screen context for the model
+            settled = None
+            if args.get("settle"):
+                win, settled = _settle_window(app, win)
+            shown = _SHOWN[win.NativeWindowHandle] = (
+                settled[:120] if settled is not None else _elements(win)
+            )
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
             page = {"window": win.Name, "elements": items}
-            if texts := _texts(win):
+            if rich:
+                if focused := _focused_info():
+                    page["focused"] = focused
+                if dialogs := sorted(_dialogs(win)):
+                    page["dialogs"] = dialogs
+            if texts := _texts(win, limit=25 if rich else 15, browser=rich):
                 page["text"] = texts
             return {"page": page}  # untrusted, like a web page
 
