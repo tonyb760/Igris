@@ -4,8 +4,9 @@ These are possibilities for where Igris could go next — not commitments, promi
 
 ## Speech and voice
 
-- Add an optional, opt-in **NVIDIA Parakeet** GPU speech-to-text backend for users with NVIDIA GPUs who want the best English accuracy and lowest latency; keep faster-whisper as the cross-hardware default with automatic fallback.
+- Add an optional, opt-in **NVIDIA Parakeet** speech-to-text backend for users who want the best English accuracy and lowest latency: evaluate GPU inference and a lightweight CPU path via `onnx-asr` + `onnxruntime` (avoiding heavy NeMo/CUDA dependencies), keeping faster-whisper as the cross-hardware default with automatic fallback.
 - Allow GPU-accelerated faster-whisper on supported CUDA machines while retaining CPU/int8 fallback.
+- Explore Kokoro-82M ONNX as an additional local CPU voice option.
 - Evaluate a dedicated lightweight offline wake-word engine instead of using a small Whisper model to confirm wake-word bursts.
 - Improve multilingual transcription, automatic language detection, and streaming partial transcripts.
 - Expand Voice ID and family/guest profiles, and improve microphone selection and background-noise handling.
@@ -15,6 +16,9 @@ These are possibilities for where Igris could go next — not commitments, promi
 ## Talon and desktop automation
 
 - Build an optional, experimental **Freefall engine behind Talon** on Windows: dry-run first, then target-bound UI Automation Background mode with target-only masked capture, element-only actions, and default-deny confirmations. Keep native Talon as the default and fallback.
+- Add an optional **UIA-first + local-vision click grounding** fallback for controls that UI Automation cannot identify: opt-in, local-only, using a license-compatible vision model, with no screenshot upload unless the user explicitly chooses a cloud model.
+- Add cached, zero-LLM **Experience Replay** for reviewed Teachable Routines and workflows.
+- Explore companion-style floating note cards, richer cursor feedback, and on-screen progress/status surfaces.
 - Improve handling of foreground-focus restrictions, elevated windows, multi-monitor layouts, and DPI scaling.
 - Harden UI Automation element matching and stale-element recovery across more Windows apps and webviews.
 - Improve browser automation reliability and make Teachable Routines easier to review, edit, import, and share safely.
@@ -80,3 +84,4 @@ These are possibilities for where Igris could go next — not commitments, promi
 - A dedicated offline documentation reader inside the app.
 - A sandboxed routine recorder that can generate editable workflow steps from a demonstration.
 - Experimental desktop/search integrations that clearly declare their permissions and can be removed cleanly.
+- Evaluate emerging local computer-use agents (such as Echo/Freefall-style prototypes) as references or optional integrations only after license and security review.
