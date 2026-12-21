@@ -58,7 +58,7 @@ def test_runs_each_line_and_looks_again_after_open(monkeypatch):
             'done "It\'s 42, sir."',
         ],
     )
-    said = list(p.run("t", "add 12 and 30 on the calculator", run_tool))
+    said = list(p.run("t", "what is 12 plus 30 on the calculator", run_tool))
     acts = [c for c in calls if c[0] != "desktop_elements"]
     assert acts == [
         ("open_app", {"name": "Calculator"}),
@@ -167,7 +167,7 @@ def test_a_leading_open_runs_without_the_model(monkeypatch):
     calls, run_tool = _setup(
         monkeypatch, ['type "12+30="\n', 'done "42."', 'done "42."']
     )
-    said = list(p.run("t", "Open Calculator and add 12 and 30", run_tool))
+    said = list(p.run("t", "Open Calculator and tell me 12 plus 30", run_tool))
     assert calls[0] == ("open_app", {"name": "Calculator"})  # before any model call
     assert calls[1] == (
         "desktop_elements",
@@ -175,8 +175,8 @@ def test_a_leading_open_runs_without_the_model(monkeypatch):
     )
     assert said == ["42."]
 
-    calls, run_tool = _setup(monkeypatch, [])  # just "open X": no model at all
-    assert list(p.run("t", "open Notepad", run_tool)) == ["ok"]
+    calls, run_tool = _setup(monkeypatch, [])  # just "open X": no model, no speech
+    assert list(p.run("t", "open Notepad", run_tool)) == [{"type": "silent"}]
     assert calls == [("open_app", {"name": "Notepad"})]
 
 
@@ -239,7 +239,7 @@ def test_unverified_done_gets_one_check_round(monkeypatch):
         "_stream",
         lambda msgs: prompts.append(msgs[-1]["content"]) or real_stream(msgs),
     )
-    said = list(p.run("t", "type hi", run_tool))
+    said = list(p.run("t", "type hi and tell me when it is saved", run_tool))
     assert said == ["Saved it."]
     assert len(prompts) == 2 and "NOT confirmed" in prompts[1]
 
@@ -263,7 +263,7 @@ def test_malformed_reply_is_asked_once_for_commands(monkeypatch):
     monkeypatch.setattr(
         p, "_screen", lambda *a, **k: '{"window": "Notepad", "text": ["hi"]}'
     )
-    said = list(p.run("t", "type hi", run_tool))
+    said = list(p.run("t", "type hi and tell me when done", run_tool))
     assert said == ["Typed into Notepad."]
     assert any("no valid commands" in content for content in prompts)
     assert ("desktop_type", {"text": "hi", "app": "Notepad"}) in calls
@@ -394,7 +394,7 @@ def test_timeout_recovers_on_the_retry_round(monkeypatch):
     monkeypatch.setattr(
         p, "_screen", lambda *a, **k: '{"window": "Notepad", "text": ["hi"]}'
     )
-    said = list(p.run("t", "type hi", run_tool))
+    said = list(p.run("t", "type hi and tell me when done", run_tool))
     assert said == ["Typed into Notepad."]
     assert ("desktop_type", {"text": "hi", "app": "Notepad"}) in calls
 
@@ -429,10 +429,10 @@ def test_follow_up_request_works_after_a_run_completes(monkeypatch):
     )
     p.set_on(True)
     try:
-        assert list(p.run("t", "show me github", run_tool)) == [
+        assert list(p.run("t", "tell me when github is open", run_tool)) == [
             "Opened github.com."
         ]
-        assert list(p.run("t", "type hi", run_tool)) == [
+        assert list(p.run("t", "type hi and tell me when done", run_tool)) == [
             "Typed into Calculator."
         ]
     finally:
@@ -440,6 +440,75 @@ def test_follow_up_request_works_after_a_run_completes(monkeypatch):
     assert any(
         name == "desktop_type" and args.get("text") == "hi" for name, args in calls
     )
+
+
+def test_wants_reply_classification():
+    for said in (
+        "Open my Documents folder",
+        "Click Save",
+        "Open Calculator and add 12 and 30",
+        "Can you open Notepad",
+    ):
+        assert not p._wants_reply(said), said
+    for said in (
+        "How many times does black magic appear?",
+        "Can you tell me how many files are there",
+        "Open Notepad and tell me what it says",
+        "What is on my screen?",
+    ):
+        assert p._wants_reply(said), said
+
+
+def test_needs_voice_classification():
+    assert not p._needs_voice("Opened Documents.")
+    assert not p._needs_voice("Typed hello into Notepad.")
+    assert p._needs_voice("I couldn't find the folder.")
+    assert p._needs_voice("Windows wouldn't let me focus Notepad.")
+    assert p._needs_voice("I stopped after several steps; tell me if there's more.")
+
+
+def test_action_only_command_is_silent_on_success(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch, ['click "Save"\n', 'done "Clicked Save."']
+    )
+    monkeypatch.setattr(
+        p,
+        "_screen",
+        lambda *a, **k: '{"window": "Notepad", "elements": ["#1 Button Save"]}',
+    )
+    out = list(p.run("t", "Click Save in Notepad", run_tool))
+    assert out == [{"type": "silent"}]
+    assert p.STATE["status"] == "done"
+    assert ("desktop_click", {"name": "Save", "app": "Notepad"}) in calls
+
+
+def test_action_only_failure_is_still_spoken(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        ['done "I couldn\'t find the folder."', 'done "I couldn\'t find the folder."'],
+        {"open_app": "I couldn't find an app called Documents."},
+    )
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "File Explorer", "elements": []}'
+    )
+    out = list(p.run("t", "Open my Documents folder", run_tool))
+    assert out == ["I couldn't find the folder."]
+
+
+def test_silent_action_suppresses_narration_but_keeps_questions(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        [
+            'say "Opening it now."\ntype "hi"\n',
+            'say "Which field?"\n',
+            'done "Typed hi."',
+        ],
+    )
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "Notepad", "text": ["hi"]}'
+    )
+    out = list(p.run("t", "Type hi into Notepad", run_tool))
+    assert out == ["Which field? ", {"type": "silent"}]
 
 
 def test_wait_stops_early_when_stopped():

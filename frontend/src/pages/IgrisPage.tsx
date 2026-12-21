@@ -999,6 +999,7 @@ export function IgrisPage() {
 
       let full = '';
       let pending = '';
+      let silentTalon = false;
       say({ role: 'igris', text: '' });
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
@@ -1038,6 +1039,10 @@ export function IgrisPage() {
           const onEvent = (ev: OrbEvent) => {
             if (runId !== runIdRef.current) return;
             const o = orbRef.current;
+            if (ev.type === 'silent') {
+              silentTalon = true;
+              return;
+            }
             if (ev.type === 'effort') o.effort = ev.level;
             else if (ev.type === 'tool') {
               o.tools = Math.max(0, o.tools + (ev.phase === 'start' ? 1 : -1));
@@ -1074,7 +1079,7 @@ export function IgrisPage() {
           pollRef.current?.(); // "vision mode" and similar commands show at once
         }
       }
-      for (const [url, req, headers] of full ? [] : routes) {
+      for (const [url, req, headers] of full || silentTalon ? [] : routes) {
         try {
           for await (const { delta } of streamTokens(url, req, abort.signal, headers)) feed(delta);
           break;
@@ -1087,23 +1092,32 @@ export function IgrisPage() {
         }
       }
       if (!full && runId === runIdRef.current) {
-        // An empty answer means the server heard Igris's own voice (from this or the
-        // desktop app) and dropped it: take the misheard line back out, quietly.
-        // (Real failures never come back empty: they say sorry or use the local model.)
-        historyRef.current.pop();
-        setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
+        if (silentTalon) {
+          // Action-only Talon command: keep the user line, drop the empty reply line.
+          historyRef.current.pop();
+          setLog((l) => l.slice(0, -1));
+        } else {
+          // An empty answer means the server heard Igris's own voice (from this or the
+          // desktop app) and dropped it: take the misheard line back out, quietly.
+          historyRef.current.pop();
+          setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored "${text}" (my own voice).` }]);
+        }
       }
-      speak(pending);
-      await playing;
+      if (!silentTalon) {
+        speak(pending);
+        await playing;
+      }
 
       if (runId !== runIdRef.current) return;
       if (full) orbBeat('doneAt');
       orbRef.current.effort = 'easy';
-      // History goes back to the cloud, so store it without the creator's name.
-      historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-      if (full) void logTurn(text, cleanForSpeech(full, s.creator), rememberHistory); // PC and phone share it
+      if (full) {
+        // History goes back to the cloud, so store it without the creator's name.
+        historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
+        void logTurn(text, cleanForSpeech(full, s.creator), rememberHistory); // PC and phone share it
+      }
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
-      markSpoke();
+      if (!silentTalon) markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
       resume();

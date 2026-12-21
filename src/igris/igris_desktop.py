@@ -721,8 +721,12 @@ class Brain:
             self.mouth.say(_persona(pending))
         # History goes back to the cloud, so it keeps "my creator" (no name).
         reply = full.strip()
-        self.history.append({"role": "assistant", "content": reply})
-        self._save_history(text, reply)
+        if reply:
+            self.history.append({"role": "assistant", "content": reply})
+            self._save_history(text, reply)
+        else:
+            self.history.pop()  # silent Talon action / own-voice echo: no empty turn
+            self.mouth.last_spoke = time.time()  # keep follow-up listening open
         return full
 
     @staticmethod

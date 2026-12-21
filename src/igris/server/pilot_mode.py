@@ -462,6 +462,34 @@ def _evidence(text: str, request: str, screen: str) -> bool:
     return any(word in hay for word in words)
 
 
+_ASK = re.compile(
+    r"\?|^\s*(?:hey\s+|ok(?:ay)?\s+)?(?:igris[,\s]+)?(?:please\s+)?"
+    r"(?:what|which|who|where|when|why|how|is|are|was|were|do|does|did)\b"
+    r"|\b(?:tell me|let me know|say (?:it|what|if|when|done)|"
+    r"read (?:it|me|out|the)|report|explain|describe|summarize|summary|count|"
+    r"find out|check (?:if|whether|what|how)|confirm (?:if|whether|that)|answer|"
+    r"how many|how much|how long|which one|what does|what's|whats)\b",
+    re.I,
+)
+_VOICE = re.compile(
+    r"\b(?:couldn't|could not|can't|cannot|failed|failure|error|problem|stopped|"
+    r"not found|no longer|not there|didn't|did not|wouldn't|would not|"
+    r"couldn't find|couldn't see|not sure|try again|need|needs|please|confirm|"
+    r"waiting|which one|what do you|do you want|should i|tell me|let me know)\b",
+    re.I,
+)
+
+
+def _wants_reply(said: str) -> bool:
+    """True when the user asked for information/confirmation, not just an action."""
+    return bool(_ASK.search(said or ""))
+
+
+def _needs_voice(text: str) -> bool:
+    """Failures, questions and confirmations must always be spoken."""
+    return bool(_VOICE.search(text or ""))
+
+
 def _cursor(**kw: Any) -> None:
     """Update Talon's floating cursor (no-op where there is none, e.g. tests)."""
     from igris.server import desktop_control
@@ -517,6 +545,8 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     opened = ""  # an app Talon just opened: read that window, not whatever is in front
     linger = 2.5  # how long the cursor's last chip stays
 
+    silent = not _wants_reply(said)
+
     def finish(text: str, state: str) -> str:
         _status(state)
         _cursor(
@@ -528,6 +558,14 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         )
         return text
 
+    def spoken(text: str, state: str):
+        """Final message, or a silent status frame for a successful action-only task."""
+        message = finish(text, state)
+        if silent and state == "done" and not _needs_voice(message):
+            yield {"type": "silent"}
+            return
+        yield message
+
     try:
         settle_next = False
         if first := _OPEN_FIRST.match(said.strip()):  # no model for the open itself
@@ -538,16 +576,16 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             ok = not re.match(r"I couldn't|That isn't|Nothing to", result)
             done_lines.append(f'open "{first[1]}" -> {result[:160]}')
             if result.startswith(_FOCUS_REFUSED):
-                yield finish(_focus_message(result), "stopped")
+                yield from spoken(_focus_message(result), "stopped")
                 return
             if result.startswith("Prepared but NOT done"):
-                yield finish(
+                yield from spoken(
                     igris_brain._announce(igris_brain._DRAFTS[conv]),
                     "waiting for your yes",
                 )
                 return
             if ok and not first[2]:
-                yield finish(result, "done")
+                yield from spoken(result, "done")
                 return
             opened = _opened_name(first[1]) if ok else ""
             settle_next = True
@@ -589,14 +627,15 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 elif stop.moved():  # but not between Igris's own actions
                     break
                 if cmd == "say":
-                    yield a["text"] + " "
+                    if not silent or _wants_reply(a["text"]) or _needs_voice(a["text"]):
+                        yield a["text"] + " "
                     continue
                 if cmd == "done":
                     # Check the claim against the freshest screen; if it isn't visible
                     # yet, ask the model once more before believing it.
                     check = _screen(conv, run_tool, settle=True) if acted else screen
                     if _evidence(a["text"], said, check) or done_retry:
-                        yield finish(a["text"], "done")
+                        yield from spoken(a["text"], "done")
                         return
                     done_retry = True
                     done_lines.append(
@@ -623,11 +662,11 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 acted = True
                 settle_next = True
                 if result.startswith(_FOCUS_REFUSED):
-                    yield finish(_focus_message(result), "stopped")
+                    yield from spoken(_focus_message(result), "stopped")
                     return
                 if result.startswith("Prepared but NOT done"):
                     linger = 8.0
-                    yield finish(
+                    yield from spoken(
                         igris_brain._announce(igris_brain._DRAFTS[conv]),
                         "waiting for your yes",
                     )
@@ -647,7 +686,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             if timed_out:
                 stalled_rounds += 1
                 if stalled_rounds >= 2:
-                    yield finish(
+                    yield from spoken(
                         "Talon's model stopped responding, so I stopped. "
                         "Try again.",
                         "stopped",
@@ -667,7 +706,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                         "with commands, one per line, nothing else."
                     )
                     continue
-                yield finish(
+                yield from spoken(
                     last
                     if failed
                     else "I couldn't work out what to do next, so I stopped.",
@@ -676,13 +715,13 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 return
             parse_nudged = False
             parse_note = ""
-        yield finish(
+        yield from spoken(
             "I stopped after several steps; tell me if there's more to do.", "done"
         )
     except Exception as exc:
         logger.warning("Talon run failed: %s", exc)
         _cursor(state="error")
-        yield finish(
+        yield from spoken(
             "Talon mode hit a problem talking to my brain. Try again in a moment.",
             "error",
         )
