@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import types
 
@@ -11,6 +12,16 @@ if sys.platform != "win32":
     pytest.skip("desktop control is Windows-only", allow_module_level=True)
 
 from igris.server import desktop_control as d
+
+
+@pytest.fixture(autouse=True)
+def _stub_uiautomation(monkeypatch):
+    """Keep these unit tests independent of the optional uiautomation package."""
+    fake = types.SimpleNamespace(
+        UIAutomationInitializerInThread=lambda: contextlib.nullcontext(),
+        PatternId=types.SimpleNamespace(ValuePattern=10002),
+    )
+    monkeypatch.setitem(sys.modules, "uiautomation", fake)
 
 
 def test_find_reads_fresh_and_prefers_action_controls(monkeypatch):
