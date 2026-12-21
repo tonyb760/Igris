@@ -286,7 +286,16 @@ async function igrisSpeech(text: string, signal?: AbortSignal, voice?: string): 
     body: JSON.stringify({ text: text.slice(0, 1500), voice: voice || undefined }),
     signal,
   });
-  if (!r.ok) throw new Error(`voice ${r.status}`);
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const body = await r.json();
+      detail = typeof body.detail === 'string' ? body.detail : '';
+    } catch {
+      /* keep status fallback */
+    }
+    throw new Error(detail || `voice ${r.status}`);
+  }
   return r.blob();
 }
 
@@ -2525,9 +2534,9 @@ export function IgrisPage() {
             <label>
               Voice engine
               <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="igris">Igris (deep, metallic)</option>
+                <option value="igris">Igris — deep, metallic (Edge neural, internet)</option>
                 <option value="browser">Instant (browser neural voices)</option>
-                <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                <option value="kokoro">Kokoro — local voices (Heart, Bella, George…)</option>
               </select>
             </label>
 
@@ -2545,26 +2554,32 @@ export function IgrisPage() {
                     ))}
                 </select>
               </label>
-            ) : settings.engine === 'kokoro' ? (
-              <label>
-                Voice (Kokoro, local)
-                <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
-                  {KOKORO_VOICES.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             ) : (
               <label>
-                Voice (Igris, Edge neural)
-                <select value={settings.igrisVoice} onChange={(e) => update({ igrisVoice: e.target.value })}>
-                  {IGRIS_VOICES.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
+                Voice
+                <select
+                  value={`${settings.engine === 'kokoro' ? 'kokoro' : 'igris'}:${settings.engine === 'kokoro' ? settings.kokoroVoice : settings.igrisVoice}`}
+                  onChange={(e) => {
+                    const [kind, ...rest] = e.target.value.split(':');
+                    const id = rest.join(':');
+                    if (kind === 'kokoro') update({ engine: 'kokoro', kokoroVoice: id });
+                    else update({ engine: 'igris', igrisVoice: id });
+                  }}
+                >
+                  <optgroup label="Igris — Edge neural (needs internet)">
+                    {IGRIS_VOICES.map(([id, name]) => (
+                      <option key={id} value={`igris:${id}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Kokoro — local (offline)">
+                    {KOKORO_VOICES.map(([id, name]) => (
+                      <option key={id} value={`kokoro:${id}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </label>
             )}

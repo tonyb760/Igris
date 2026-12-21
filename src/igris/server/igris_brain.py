@@ -2442,7 +2442,10 @@ def igris_speak(req: _SpeakRequest, request: Request) -> Response:
         audio, sr = igris_voice.synth(req.text, voice or None)
     except Exception as exc:
         logger.warning("Igris voice failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="voice unavailable") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Voice service is temporarily unavailable. Try again or switch to a Kokoro/Browser voice.",
+        ) from exc
     return Response(
         igris_voice.wav_bytes(audio, sr),
         media_type="audio/wav",

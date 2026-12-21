@@ -12,6 +12,7 @@ import io
 import os
 import re
 import threading
+import time
 
 import numpy as np
 
@@ -97,7 +98,21 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
+    data = b""
+    last_exc: Exception | None = None
+    for attempt in range(3):  # Edge TTS occasionally returns NoAudioReceived transiently
+        try:
+            data = asyncio.run(grab())
+            if data:
+                break
+            last_exc = RuntimeError("Edge voice returned no audio")
+        except Exception as exc:  # noqa: BLE001 - retry transient network/service failures
+            last_exc = exc
+        if attempt < 2:
+            time.sleep(0.4 * (attempt + 1))
+    if not data:
+        raise last_exc or RuntimeError("Edge voice returned no audio")
+    data, sr = sf.read(io.BytesIO(data), dtype="float32")
     return fx(data, sr), sr
 
 

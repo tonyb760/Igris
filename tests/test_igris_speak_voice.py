@@ -43,6 +43,38 @@ def test_igris_speak_passes_selected_voice(monkeypatch, client):
     assert seen == {"text": "Hello, sir.", "voice": "en-GB-OliverNeural"}
 
 
+def test_igris_voice_retries_transient_no_audio(monkeypatch):
+    import sys
+    import types
+
+    calls = {"stream": 0}
+
+    class FakeCommunicate:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def stream(self):
+            calls["stream"] += 1
+            if calls["stream"] == 1:
+                raise RuntimeError("NoAudioReceived")
+            yield {"type": "audio", "data": b"fake-mp3"}
+
+    fake_edge = types.SimpleNamespace(Communicate=FakeCommunicate)
+    fake_sf = types.SimpleNamespace(
+        read=lambda stream, dtype="float32": (
+            np.zeros((32, 1), dtype=np.float32),
+            24000,
+        )
+    )
+    monkeypatch.setitem(sys.modules, "edge_tts", fake_edge)
+    monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
+    monkeypatch.setattr(igris_voice.time, "sleep", lambda _s: None)
+
+    audio, sr = igris_voice.synth("Hello, sir.")
+    assert sr == 24000 and len(audio) == 32
+    assert calls["stream"] == 2
+
+
 def test_igris_speak_default_and_rejects_unknown_voice(monkeypatch, client):
     seen = []
 
