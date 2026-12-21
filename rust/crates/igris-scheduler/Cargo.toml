@@ -1,0 +1,12 @@
+[package]
+name = "igris-scheduler"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+igris-core = { path = "../igris-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+time = { workspace = true }

@@ -1,0 +1,90 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Igris on Windows
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please remove API keys, tokens, passwords and personal data from logs before posting. For security vulnerabilities, use the private reporting link on the new-issue page instead of opening a public issue.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear description of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Steps to reproduce the behavior.
+      placeholder: |
+        1. Launch Igris
+        2. Open the HUD / Talon mode / ...
+        3. See error...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows Version
+      placeholder: "Windows 11 23H2 (build 22631)"
+    validations:
+      required: true
+  - type: input
+    id: igris_version
+    attributes:
+      label: Igris Version
+      description: Shown in Settings or on the release page.
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install Method
+      options:
+        - Windows installer (IgrisSetup.exe)
+        - Install-Igris.ps1 source install
+        - Running from a git checkout
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Voice and wake word
+        - HUD
+        - Talon mode / desktop control
+        - Desktop orb and tray
+        - Models and providers
+        - Missions, Knowledge, Autopilot, Research, Code
+        - Connectors and MCP
+        - Installer / packaging
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Traceback
+      description: Paste relevant logs or a traceback (remove secrets and personal data).
+      render: shell
+    validations:
+      required: false

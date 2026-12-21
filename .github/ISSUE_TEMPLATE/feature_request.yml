@@ -1,0 +1,46 @@
+name: Feature Request
+description: Propose a new feature or enhancement for Igris
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For non-trivial changes, please open this issue for discussion before starting a PR. This saves everyone time by catching design issues early. Linux and macOS support is planned; please keep v1 feature requests focused on the Windows 10/11 app.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem does this solve? Why is it needed?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like this to work.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Igris does this touch?
+      options:
+        - Voice and wake word
+        - HUD
+        - Talon mode / desktop control
+        - Desktop orb and tray
+        - Models and providers
+        - Missions, Knowledge, Autopilot, Research, Code
+        - Connectors and MCP
+        - Installer / packaging
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any alternative solutions or features you have considered.
+    validations:
+      required: false

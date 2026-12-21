@@ -1,0 +1,96 @@
+name: CI (Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        shell: bash
+        run: uv sync --extra dev --extra server
+
+      - name: Ruff check
+        shell: bash
+        run: uv run ruff check src/ tests/
+
+      - name: Byte-compile
+        shell: bash
+        run: uv run python -m compileall -q src/igris
+
+      - name: Verify Windows RAM detection
+        shell: bash
+        run: |
+          uv run python -c "from igris.core.config import _total_ram_gb; ram = _total_ram_gb(); print(f'GlobalMemoryStatusEx RAM = {ram} GB'); assert ram > 0, f'Windows RAM detection returned {ram}, expected > 0'"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native Python extension
+        shell: bash
+        run: uv run maturin develop --manifest-path rust/crates/igris-python/Cargo.toml
+
+      - name: Verify native extension import
+        shell: bash
+        run: uv run python -c "import igris_rust; print('igris_rust imports on Windows OK')"
+
+      - name: Run Windows and Igris core tests
+        shell: bash
+        run: |
+          uv run pytest \
+            tests/hardware/test_hardware_profiles.py \
+            tests/cli/test_cli.py \
+            tests/cli/test_daemon_cmd.py \
+            tests/cli/test_daemon_state.py \
+            tests/cli/test_gui_cmd.py \
+            tests/cli/test_gui_lifecycle.py \
+            tests/cli/test_digest_cmd.py \
+            tests/core/test_utils.py \
+            tests/install/test_windows_prerequisites.py \
+            tests/security/test_file_policy.py \
+            tests/security/test_ssrf.py \
+            tests/security/test_capabilities.py \
+            tests/security/test_rate_limiter.py \
+            tests/security/test_optional_native_security.py \
+            tests/prompt/test_time_context.py \
+            tests/server/test_timezone_middleware.py \
+            tests/speech/test_voice_io.py \
+            tests/test_owner_lock.py \
+            tests/test_pilot_mode.py \
+            tests/test_quit_app.py \
+            tests/test_self_dev.py \
+            tests/test_self_dev_gate.py \
+            tests/server/test_igris_reply_events.py \
+            -q --tb=short -m "not live and not cloud and not hub"
+
+      - name: Smoke-test CLI
+        shell: bash
+        run: uv run igris --version

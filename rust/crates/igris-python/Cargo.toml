@@ -1,0 +1,32 @@
+[package]
+name = "igris-python"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "igris_rust"
+crate-type = ["cdylib"]
+
+[dependencies]
+igris-core = { path = "../igris-core" }
+igris-engine = { path = "../igris-engine" }
+igris-security = { path = "../igris-security" }
+igris-tools = { path = "../igris-tools" }
+igris-agents = { path = "../igris-agents" }
+igris-traces = { path = "../igris-traces" }
+igris-telemetry = { path = "../igris-telemetry" }
+igris-learning = { path = "../igris-learning" }
+igris-mcp = { path = "../igris-mcp" }
+igris-sessions = { path = "../igris-sessions" }
+igris-workflow = { path = "../igris-workflow" }
+igris-skills = { path = "../igris-skills" }
+igris-recipes = { path = "../igris-recipes" }
+igris-templates = { path = "../igris-templates" }
+igris-a2a = { path = "../igris-a2a" }
+igris-scheduler = { path = "../igris-scheduler" }
+pyo3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+once_cell = { workspace = true }
+parking_lot = { workspace = true }

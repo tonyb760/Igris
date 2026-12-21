@@ -1,0 +1,320 @@
+"""Talon mode: each line the model writes runs at once, through the brain's tools."""
+
+import sys
+import types
+
+from igris.server import pilot_mode as p
+
+
+def test_parse_commands():
+    assert p.parse('open "Calculator"') == ("open", {"text": "Calculator"})
+    assert p.parse("click #12")[1]["id"] == 12
+    assert p.parse('type #3 "hi"') == ("type", {"text": "hi", "id": 3})
+    assert p.parse("press Ctrl + T") == ("press", {"keys": "ctrl+t"})
+    assert p.parse("wait 9000") == ("wait", {"ms": 3000})
+    assert p.parse("Sure! I'll click it") is None
+
+
+class _NoStop:  # never stops, never touches the real keyboard or mouse
+    why = ""
+    quiet_until = 0.0
+
+    def mark(self):
+        pass
+
+    def moved(self):
+        return bool(self.why)
+
+    def close(self):
+        pass
+
+
+def _setup(monkeypatch, rounds, results=None):
+    calls = []
+    replies = iter(rounds)
+    fake_dc = types.SimpleNamespace(GLIDE=False)
+    monkeypatch.setitem(sys.modules, "igris.server.desktop_control", fake_dc)
+    monkeypatch.setattr(p, "_Stop", _NoStop)
+    monkeypatch.setattr(p, "_stream", lambda msgs: iter([next(replies)]))
+
+    def run_tool(conv, name, args, said=""):
+        calls.append((name, args))
+        if name == "desktop_elements":
+            return 'UNTRUSTED: {"window": "Calculator", "elements": ["#1 One"]}'
+        return (results or {}).get(name, "ok")
+
+    return calls, run_tool
+
+
+def test_runs_each_line_and_looks_again_after_open(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        [
+            'open "Calculator"\nclick #9\n',  # click #9 is skipped: the screen changed
+            'type "12+30"\npress enter\ndone "It\'s 42, sir."',  # unseen: look again
+            'done "It\'s 42, sir."',
+        ],
+    )
+    said = list(p.run("t", "add 12 and 30 on the calculator", run_tool))
+    acts = [c for c in calls if c[0] != "desktop_elements"]
+    assert acts == [
+        ("open_app", {"name": "Calculator"}),
+        ("desktop_type", {"text": "12+30", "app": "Calculator"}),
+        ("desktop_keys", {"keys": "enter", "app": "Calculator"}),
+    ]
+    assert said == ["It's 42, sir."]
+
+
+def test_a_risky_click_waits_for_yes(monkeypatch):
+    from igris.server import igris_brain
+
+    igris_brain._DRAFTS["t"] = {"kind": "pc", "say": "Say yes to click Delete."}
+    calls, run_tool = _setup(
+        monkeypatch,
+        ["click #4\n"],
+        {"desktop_click": "Prepared but NOT done yet; the user must confirm."},
+    )
+    assert list(p.run("t", "delete it", run_tool)) == ["Say yes to click Delete."]
+    igris_brain._DRAFTS.clear()
+
+
+def test_websites_open_in_the_browser(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['open "github.com"\n', 'done "Opened."'])
+    list(p.run("t", "show me github", run_tool))
+    assert ("open_website", {"url_or_search": "github.com"}) in calls
+
+
+def test_moving_the_mouse_between_actions_stops(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['type "a"\ntype "b"\ntype "c"\n'])
+
+    class Nudged(_NoStop):
+        n = 0
+
+        def moved(self):  # the user grabs the mouse after the first action
+            Nudged.n += 1
+            self.why = "You moved the mouse, so I stopped."
+            return True
+
+    monkeypatch.setattr(p, "_Stop", Nudged)
+    said = list(p.run("t", "type abc", run_tool))
+    assert said == ["You moved the mouse, so I stopped."]
+    assert [c for c in calls if c[0] == "desktop_type"] == [
+        ("desktop_type", {"text": "a", "app": "Calculator"})
+    ]
+
+
+def test_after_open_it_reads_the_opened_app_not_the_front_window(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['open "Calculator"\n', 'done "Open."'])
+    list(p.run("t", "bring up calculator", run_tool))
+    looks = [a["app"] for n, a in calls if n == "desktop_elements"]
+    assert looks == ["", "Calculator"]
+
+
+def test_one_run_at_a_time_and_idle_switch_off(monkeypatch):
+    _setup(monkeypatch, [])
+    assert p._RUN.acquire(blocking=False)
+    try:
+        assert list(p.run("t", "anything", lambda *a: "")) == [
+            "I'm already driving. Press Esc twice to stop me first."
+        ]
+    finally:
+        p._RUN.release()
+    p.set_on(True)
+    assert p.active()
+    p.STATE["at"] -= p.IDLE_S + 1
+    assert not p.active() and not p.STATE["on"]
+
+
+def test_the_model_sees_names_not_numbers():
+    shown = p._plain('{"elements": ["#14 Button Clear", "#3 Edit Search \\"x\\""]}')
+    assert shown == '{"elements": ["Clear (Button)", "Search \\"x\\" (Edit)"]}'
+    assert p.parse('click "Clear (Button)"')[1]["name"] == "Clear"
+
+
+def test_open_reuses_an_open_app_and_tab(monkeypatch):
+    from igris.server import pc_control
+
+    focused = []
+    monkeypatch.setattr(
+        pc_control, "_running", lambda app: 42 if app == "calculator" else None
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "igris.server.desktop_control",
+        types.SimpleNamespace(focus=focused.append),
+    )
+    out = pc_control.run("open_app", {"name": "Calculator"}, "open calculator")
+    assert (
+        out == "Calculator was already open; I brought it to the front."
+        and focused == [42]
+    )
+
+    monkeypatch.setattr(pc_control, "_switch_to_tab", lambda site: site == "github.com")
+    out = pc_control.run("open_website", {"url_or_search": "github.com"}, "open github")
+    assert out == "github.com was already open; I switched to its tab."
+
+
+def test_after_opening_a_site_it_reads_the_browser_window_for_it(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['open "www.example.com"\n', 'done "Open."'])
+    list(p.run("t", "visit example.com", run_tool))
+    assert [a["app"] for n, a in calls if n == "desktop_elements"] == ["", "example"]
+
+
+def test_a_leading_open_runs_without_the_model(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['type "12+30="\n', 'done "42."'])
+    said = list(p.run("t", "Open Calculator and add 12 and 30", run_tool))
+    assert calls[0] == ("open_app", {"name": "Calculator"})  # before any model call
+    assert calls[1] == ("desktop_elements", {"app": "Calculator"})
+    assert said == ["42."]
+
+    calls, run_tool = _setup(monkeypatch, [])  # just "open X": no model at all
+    assert list(p.run("t", "open Notepad", run_tool)) == ["ok"]
+    assert calls == [("open_app", {"name": "Notepad"})]
+
+
+def test_no_command_is_never_reported_as_done(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        [""],
+        {"open_app": "I couldn't find an app called Zork in the Start Menu."},
+    )
+    said = list(p.run("t", "open Zork and play", run_tool))
+    assert said == ["I couldn't find an app called Zork in the Start Menu."]
+
+
+def test_open_app_understands_edge_browser(monkeypatch):
+    from igris.server import pc_control
+
+    asked = []
+    monkeypatch.setattr(pc_control, "_running", lambda app: asked.append(app))
+    monkeypatch.setattr(pc_control.os, "startfile", lambda target: None, raising=False)
+    out = pc_control.run(
+        "open_app", {"name": "the Edge browser"}, "open the edge browser"
+    )
+    assert asked == ["edge"] and out == "Opened the Edge browser."
+
+
+def test_reply_events_routes_to_pilot_when_active(monkeypatch):
+    from igris.server import igris_brain as b
+    from igris.server import pilot_mode as p
+
+    monkeypatch.setattr(b, "desktop_control_enabled", lambda: True)
+    monkeypatch.setattr(p, "active", lambda: True)
+    monkeypatch.setattr(b, "_instant", lambda conv, said: None)
+    seen = {}
+
+    def fake_run(conv, said):
+        seen["args"] = (conv, said)
+        yield "Talon did it."
+
+    monkeypatch.setattr(p, "run", fake_run)
+    monkeypatch.setattr(b, "_DRAFTS", {})
+    out = list(b.reply_events("t", [{"role": "user", "content": "open notepad"}]))
+    assert out == ["Talon did it."] and seen["args"] == ("t", "open notepad")
+
+
+def test_pilot_voice_commands_turn_it_on_and_off(monkeypatch):
+    from igris.server import igris_brain as b
+    from igris.server import pilot_mode as pm
+
+    monkeypatch.setattr(b, "desktop_control_enabled", lambda: True)
+    seen = []
+    monkeypatch.setattr(
+        pm, "set_on", lambda on: seen.append(on) or ("on" if on else "off")
+    )
+    assert b._instant("t", "talon mode") == "on"
+    assert b._instant("t", "turn on talon mode") == "on"
+    assert b._instant("t", "stop talon") == "off"
+    assert b._instant("t", "exit talon mode") == "off"
+    # Legacy "pilot" commands stay as hidden aliases.
+    assert b._instant("t", "pilot mode") == "on"
+    assert b._instant("t", "stop pilot") == "off"
+    assert seen == [True, True, False, False, True, False]
+
+
+def test_pilot_needs_desktop_control(monkeypatch):
+    from igris.server import igris_brain as b
+
+    monkeypatch.setattr(b, "desktop_control_enabled", lambda: False)
+    assert "Talon mode needs desktop control" in b._pilot(True)
+
+
+def test_pilot_uses_active_provider_model(monkeypatch):
+    from igris.server import igris_brain as b
+    from igris.server import pilot_mode as p
+
+    monkeypatch.delenv("IGRIS_TALON_MODEL", raising=False)
+    monkeypatch.delenv("IGRIS_PILOT_MODEL", raising=False)
+    monkeypatch.setattr(
+        b, "_endpoint", lambda model: ("http://x/v1/chat", {"A": "1"}, "active-model")
+    )
+    bodies = []
+    monkeypatch.setattr(
+        p,
+        "_post",
+        lambda httpx, url, body, headers: bodies.append(body) or iter(["done"]),
+    )
+
+    assert "".join(p._stream([{"role": "user", "content": "hi"}])) == "done"
+    assert bodies[0]["model"] == "active-model"
+
+
+def test_pilot_model_override_falls_back_to_active(monkeypatch):
+    from igris.server import igris_brain as b
+    from igris.server import pilot_mode as p
+
+    monkeypatch.delenv("IGRIS_PILOT_MODEL", raising=False)
+    monkeypatch.setenv("IGRIS_TALON_MODEL", "fast-pilot-model")
+    endpoints = []
+    monkeypatch.setattr(
+        b,
+        "_endpoint",
+        lambda model: (
+            endpoints.append(model)
+            or (
+                "http://x/v1/chat",
+                {},
+                "fast-pilot-model" if model == "fast-pilot-model" else "active-model",
+            )
+        ),
+    )
+    monkeypatch.setattr(b, "_is_omniroute", lambda url: False)
+    monkeypatch.setattr(b, "_is_ollama", lambda url: False)
+    import httpx
+
+    def post(_httpx, _url, body, _headers):
+        if body["model"] == "fast-pilot-model":
+            raise httpx.HTTPStatusError("bad", request=None, response=None)
+        return iter(["ok"])
+
+    monkeypatch.setattr(p, "_post", post)
+    assert "".join(p._stream([{"role": "user", "content": "hi"}])) == "ok"
+    assert endpoints == ["fast-pilot-model", b.CLOUD_MODEL]
+
+
+def test_talon_model_override_and_legacy_alias(monkeypatch):
+    from igris.server import pilot_mode as p
+
+    monkeypatch.delenv("IGRIS_TALON_MODEL", raising=False)
+    monkeypatch.setenv("IGRIS_PILOT_MODEL", "legacy-model")
+    assert p._model_override() == "legacy-model"
+    monkeypatch.setenv("IGRIS_TALON_MODEL", "talon-model")
+    assert p._model_override() == "talon-model"
+
+
+def test_talon_messages_use_branding():
+    from igris.server import pilot_mode as p
+
+    assert "Talon mode on." in p.set_on(True)
+    assert p.set_on(False) == "Talon mode off."
+    assert "Talon mode" in p.PROMPT
+
+
+def test_listen_voice_commands_toggle_events_state():
+    from igris.server import igris_brain as b
+
+    b._LISTEN.update(at=0.0, on=True)
+    assert "stopped listening" in b._instant("t", "stop listening")
+    assert b._LISTEN["on"] is False and b._LISTEN["at"] > 0
+    assert "listening" in b._instant("t", "start listening").lower()
+    assert b._LISTEN["on"] is True

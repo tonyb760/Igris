@@ -1,0 +1,37 @@
+# Release Checklist
+
+Igris v1 release builds target **Windows 10/11 x64**. Linux and macOS are coming soon and are not part of v1 release artifacts.
+
+## Before tagging
+
+- [ ] `main` is clean and all intended changes are pushed.
+- [ ] Windows CI (`/.github/workflows/ci.yml`) is green on the release commit: Ruff check, byte-compile, Windows RAM check, Rust/PyO3 extension build, Windows + Igris core tests, CLI smoke test.
+- [ ] Secret scan over the full git history is clean; no `.env`, `cloud-keys.env`, API keys, or personal data tracked.
+- [ ] `LICENSE` and `NOTICE` attribution are intact; README platform matrix is accurate (Windows supported; Linux/macOS coming soon; Freefall post-v1).
+- [ ] `SECURITY.md` is present and GitHub private vulnerability reporting is enabled for the public repo.
+- [ ] Version tag is created on the release commit, e.g. `v1.0.0`, and pushed.
+
+## Build the Windows installer
+
+```powershell
+.\scripts\install\build_installer.ps1 -Version 1.0.0
+```
+
+- The installer passes its version to `uv sync` via `SETUPTOOLS_SCM_PRETEND_VERSION`, so installed copies report the tagged version (not `0.0.0+unknown`).
+- Verify `dist\IgrisSetup.exe`: file size, ProductVersion, and SHA-256.
+- The installer is currently **unsigned** (`NotSigned`); state this clearly in the release notes along with the SHA-256 and SmartScreen guidance.
+
+## Manual smoke test on a clean Windows profile/VM
+
+1. Install from `IgrisSetup.exe` in silent or interactive mode; verify exit code 0 and `~/.igris/install.log` ends with `Installed to ...`.
+2. Confirm the installed package reports the release version and that existing `cloud-keys.env` is unchanged on upgrades.
+3. Launch the installed desktop app; confirm `/health` returns `{"status":"ok"}`, HUD opens, and Talon mode toggles on/off.
+4. Run one live Talon task (e.g. "Open Calculator and add 12 and 30"), verify it acts, then confirm Esc twice stops a second run.
+5. Confirm Settings → Exit Igris closes the HUD, tray, orb, server, and `.venv` processes cleanly.
+6. Confirm uninstall removes the app but preserves `~/.igris` and `Documents\Knowledge Base`.
+
+## Publish
+
+- [ ] Create GitHub Release for the tag, attach `IgrisSetup.exe`, and include install steps, unsigned-installer warning, SHA-256, platform support, and security reporting link.
+- [ ] Verify the uploaded asset digest matches the local SHA-256.
+- [ ] Verify private vulnerability reporting is still enabled.

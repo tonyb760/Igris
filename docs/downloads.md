@@ -1,0 +1,47 @@
+---
+title: Downloads
+description: Download Igris v1 for Windows 10/11
+---
+
+# Downloads
+
+Igris v1 is available for **Windows 10/11 x64**. Linux and macOS are coming soon and do not have installers in v1.
+
+## Windows 10/11 installer
+
+Download **`IgrisSetup.exe`** from the [latest GitHub Release](https://github.com/tonyb760/Igris/releases/latest).
+
+| Item | Details |
+|---|---|
+| File | `IgrisSetup.exe` (Inno Setup, per-user install under `%LOCALAPPDATA%\Programs\Igris`) |
+| Version | v1.0.0 at release; the app reports the installed version under Settings / `igris --version` |
+| Platform | Windows 10/11 x64 |
+| Signing | **Unsigned** — Windows SmartScreen may warn ("Windows protected your PC" → **More info** → **Run anyway**) |
+| Integrity | Compare your download with the SHA-256 published in the release notes |
+
+The installer checks for `uv`, creates the app's Python environment, builds the HUD, lets you choose AI brains (local Ollama and/or direct providers), creates shortcuts, and launches Igris. See [Installation](getting-started/installation.md) for requirements and details, and the [README](https://github.com/tonyb760/Igris#readme) for setup and troubleshooting.
+
+!!! warning "Unsigned installer"
+    IgrisSetup.exe is not code-signed yet. Only download it from the [official Igris Releases page](https://github.com/tonyb760/Igris/releases) and verify the SHA-256 shown in the release notes before running it.
+
+## Source install (Windows)
+
+```powershell
+git clone https://github.com/tonyb760/Igris.git
+cd Igris
+.\scripts\install\Install-Igris.ps1
+```
+
+Or build the installer from source (requires Inno Setup 6):
+
+```powershell
+.\scripts\install\build_installer.ps1 -Version 1.0.0
+.\dist\IgrisSetup.exe
+```
+
+## Other platforms
+
+- **Linux:** coming soon — not supported in v1, no installer yet.
+- **macOS:** coming soon — not supported in v1, no installer yet.
+
+The source tree also contains the upstream Tauri shell and framework CLI; those are not part of the Igris v1 Windows installer or support matrix.
