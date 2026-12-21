@@ -854,6 +854,18 @@ def list_mics() -> list[str]:
 _LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
 
 
+WAKE_MIN_FRAMES = 4  # ~320 ms of sound above the noise floor: real speech, not a click
+
+
+def _voice_frames(frames: list[np.ndarray], noise: float) -> int:
+    threshold = max(noise * 2.5, 350.0)
+    return sum(
+        1
+        for chunk in frames
+        if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > threshold
+    )
+
+
 class Ears:
     def __init__(self, app: IgrisApp):
         self.app = app
@@ -871,6 +883,29 @@ class Ears:
             compute_type="int8",
         )
         return wake, stt
+
+    @staticmethod
+    def confirm_wake(stt, audio: np.ndarray, wake_cfg: dict, heard: str) -> bool:
+        """Re-check a candidate wake with the stronger base model (noise hallucination guard)."""
+        rx = wake_word.any_regex(wake_cfg)
+        if not rx.search(heard):
+            return False
+        phrase = wake_cfg.get("phrase") or "Igris"
+        try:
+            segs, _ = stt.transcribe(
+                audio,
+                language="en",
+                beam_size=5,
+                vad_filter=True,
+                hotwords=phrase,
+            )
+            confirm = " ".join(seg.text for seg in segs).strip()
+        except Exception:  # noqa: BLE001 - a failed check must not wake Igris
+            return False
+        if rx.search(confirm):
+            return True
+        log.info("Wake ignored (not confirmed): %r", heard[:80])
+        return False
 
     @staticmethod
     def burst_text(wake, audio: np.ndarray, phrase: str = "Igris") -> str:
@@ -958,22 +993,32 @@ class Ears:
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
                     quiet = quiet + 1 if lv < max(noise * 1.8, 250) else 0
+                active = _voice_frames(frames, noise)
                 audio = np.concatenate([*pre, *frames]).astype(np.float32) / 32768.0
                 audio = np.concatenate(
                     [audio, np.zeros(SR // 4, np.float32)]
                 )  # Whisper mishears clipped endings
                 log.info(
-                    "Wake burst %.2fs, peak %.0f, noise %.0f",
+                    "Wake burst %.2fs, peak %.0f, noise %.0f, active %d",
                     len(audio) / SR,
                     peak,
                     noise,
+                    active,
                 )
                 frames = [*pre, *frames]
                 pre.clear()
+                if active < WAKE_MIN_FRAMES:  # a click/tap or brief noise: not speech
+                    continue
                 wake_cfg = wake_word.load()
                 heard = self.burst_text(wake, audio, wake_cfg.get("phrase") or "Igris")
                 speaker = voice_id.identify(audio)
-                if wake_word.any_regex(wake_cfg).search(heard) and speaker is not None:
+                can_wake = (
+                    not mouth.speaking and time.time() - mouth.last_spoke >= 0.6
+                )
+                matched = can_wake and self.confirm_wake(
+                    stt, audio, wake_cfg, heard
+                )
+                if matched and speaker is not None:
                     self.app.speaker = speaker
                     mouth.stop()
                     self.app.set_state("hearing")
