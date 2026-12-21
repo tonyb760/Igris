@@ -1537,7 +1537,8 @@ export function IgrisPage() {
         else if (actions) setActions(null);
         else if (sheet) setSheet(null);
         else if (composerOpen) setComposerOpen(false);
-        else {
+        else if (!pilot) {
+          // While Talon is active, Esc is reserved for its double-Esc stop.
           void closeHud();
         }
       } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1586,7 +1587,7 @@ export function IgrisPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, closeHud, composerOpen, onCore, rightTab, sheet, showSettings]);
+  }, [actions, closeHud, composerOpen, onCore, pilot, rightTab, sheet, showSettings]);
 
   const openSystem = () => {
     if (sheet === 'sys' && rightTab === 'system') {

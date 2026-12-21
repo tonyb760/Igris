@@ -267,6 +267,61 @@ def test_malformed_reply_is_asked_once_for_commands(monkeypatch):
     assert ("desktop_type", {"text": "hi", "app": "Notepad"}) in calls
 
 
+def test_esc_watcher_detects_quick_taps_and_holds():
+    assert p._Stop._press(0x0001, False)  # tapped and released between polls
+    assert p._Stop._press(0x8000, False)  # held down
+    assert not p._Stop._press(0x8000, True)  # still held: no repeat
+    assert not p._Stop._press(0, False)
+
+
+def test_esc_stops_even_while_model_stream_is_blocked(monkeypatch):
+    import threading
+    import time
+
+    calls, run_tool = _setup(monkeypatch, [])
+    release = threading.Event()
+
+    def slow_stream(msgs):
+        release.wait(5)
+        yield 'click "Nope"\n'
+
+    class EscStop(_NoStop):
+        def __init__(self):
+            self.why = ""
+            self.quiet_until = 0.0
+            self.cursor = None
+            threading.Timer(0.15, self._hit).start()
+
+        def _hit(self):
+            self.why = "You pressed Esc twice, so I stopped."
+
+    monkeypatch.setattr(p, "_Stop", EscStop)
+    monkeypatch.setattr(p, "_stream", slow_stream)
+    monkeypatch.setattr(
+        p, "_screen", lambda *a, **k: '{"window": "Word", "elements": []}'
+    )
+    started = time.time()
+    said = list(p.run("t", "do something", run_tool))
+    release.set()
+    assert said == ["You pressed Esc twice, so I stopped."]
+    assert time.time() - started < 2.0
+    assert not p.STATE["on"]
+
+
+def test_wait_stops_early_when_stopped():
+    import threading
+    import time
+    import types
+
+    stop = types.SimpleNamespace(why="", quiet_until=0.0)
+    threading.Timer(0.1, lambda: setattr(stop, "why", "stopped")).start()
+    started = time.time()
+    assert p._do("t", "wait", {"ms": 3000}, "", stop, lambda *a: "ok", "") == (
+        "waited 3000 ms"
+    )
+    assert time.time() - started < 1.0
+
+
 def test_focus_refusal_stops_promptly(monkeypatch):
     calls, run_tool = _setup(
         monkeypatch,

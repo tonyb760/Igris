@@ -120,28 +120,26 @@ def parse(line: str) -> tuple[str, dict[str, Any]] | None:
 # -- stop switches (Windows) ---------------------------------------------------------
 
 
+def _esc_pressed(state: int, was_down: bool) -> bool:
+    """A fresh Esc press: high bit while down, or low bit for a quick tap
+    released between polls (GetAsyncKeyState latches it since the last call)."""
+    if was_down:
+        return False
+    return bool(state & 0x8000) or bool(state & 0x0001)
+
+
 class _Stop:
-    """Esc twice within a second, or the user moving the mouse, stops a run."""
+    """Esc twice within 1.5 s, or the user moving the mouse, stops a run."""
 
     def __init__(self) -> None:
         self.why = ""
         self.quiet_until = 0.0  # our own Esc presses don't count
         self.cursor: tuple[int, int] | None = None
         self._done = threading.Event()
-        threading.Thread(target=self._watch, daemon=True, name="pilot-esc").start()
 
-    def _watch(self) -> None:
-        user32 = ctypes.windll.user32
-        presses: list[float] = []
-        was_down = False
-        while not self._done.is_set():
-            down = bool(user32.GetAsyncKeyState(0x1B) & 0x8000)
-            if down and not was_down and time.time() > self.quiet_until:
-                presses = [t for t in presses if time.time() - t < 1.0] + [time.time()]
-                if len(presses) >= 2:
-                    self.why = "You pressed Esc twice, so I stopped."
-            was_down = down
-            time.sleep(0.025)
+    @staticmethod
+    def _press(state: int, was_down: bool) -> bool:
+        return _esc_pressed(state, was_down)
 
     def mark(self) -> None:  # where our last action left the pointer
         self.cursor = _cursor_pos()
@@ -155,6 +153,49 @@ class _Stop:
 
     def close(self) -> None:
         self._done.set()
+
+
+_ESC_LOCK = threading.Lock()
+_ESC_THREAD: threading.Thread | None = None
+_ACTIVE_STOP: _Stop | None = None
+
+
+def _ensure_esc_watch() -> None:
+    """Start the one shared Esc-twice watcher (Talon on -> stop or disarm)."""
+    global _ESC_THREAD
+    with _ESC_LOCK:
+        if _ESC_THREAD is None or not _ESC_THREAD.is_alive():
+            _ESC_THREAD = threading.Thread(
+                target=_esc_watch_loop, daemon=True, name="pilot-esc"
+            )
+            _ESC_THREAD.start()
+
+
+def _esc_watch_loop() -> None:
+    user32 = ctypes.windll.user32
+    presses: list[float] = []
+    was_down = False
+    while True:
+        state = user32.GetAsyncKeyState(0x1B)
+        down = bool(state & 0x8000)
+        fresh = _esc_pressed(state, was_down)
+        was_down = down
+        if not STATE["on"]:
+            presses.clear()
+            time.sleep(0.05)
+            continue
+        quiet = _ACTIVE_STOP.quiet_until if _ACTIVE_STOP is not None else 0.0
+        if fresh and time.time() > quiet:
+            now = time.time()
+            presses = [t for t in presses if now - t < 1.5] + [now]
+            if len(presses) >= 2:
+                presses.clear()
+                stop = _ACTIVE_STOP
+                if stop is not None and _RUN.locked():
+                    stop.why = "You pressed Esc twice, so I stopped."
+                else:
+                    set_on(False)  # idle: Esc twice turns Talon mode off
+        time.sleep(0.02)
 
 
 def _cursor_pos() -> tuple[int, int]:
@@ -176,6 +217,7 @@ def set_on(on: bool) -> str:
         took=0.0,
     )
     if on:
+        _ensure_esc_watch()
         return (
             "Talon mode on. Tell me what to do on your PC. Press Esc twice to stop me."
         )
@@ -282,12 +324,43 @@ def _lines(chunks):  # -> Iterator[str]
         yield buf
 
 
+def _stream_lines(msgs: list[dict[str, Any]], stop: _Stop):  # noqa: ANN201
+    """Complete model lines, but keep polling *stop* while the network waits:
+    Esc twice stops promptly even if the model has not produced a line yet."""
+    import queue
+
+    q: queue.Queue = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in _lines(_stream(msgs)):
+                q.put(("line", line))
+        except Exception as exc:  # noqa: BLE001 - re-raised in the run loop
+            q.put(("error", exc))
+        finally:
+            q.put(("end", None))
+
+    threading.Thread(target=reader, daemon=True, name="pilot-stream").start()
+    while not stop.why:
+        try:
+            kind, item = q.get(timeout=0.05)
+        except queue.Empty:
+            continue
+        if kind == "end":
+            return
+        if kind == "error":
+            raise item
+        yield item
+
+
 def _do(  # noqa: ANN001
     conv: str, cmd: str, a: dict[str, Any], said: str, stop: _Stop, run_tool, app: str
 ) -> str:
     """Run one command in window `app` through the brain's tools."""
     if cmd == "wait":
-        time.sleep(a["ms"] / 1000)
+        end = time.time() + a["ms"] / 1000
+        while not stop.why and time.time() < end:
+            time.sleep(min(0.1, max(0.0, end - time.time())))
         return f"waited {a['ms']} ms"
     if cmd == "open":
         if _SITE.match(a["text"]):
@@ -387,11 +460,13 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     """Do the request, yielding what Igris says. Ends on done, Esc twice or a nudge."""
     from igris.server import desktop_control, igris_brain
 
+    global _ACTIVE_STOP
     run_tool = run_tool or igris_brain._run_tool
     if not _RUN.acquire(blocking=False):
         yield "I'm already driving. Press Esc twice to stop me first."
         return
     stop = _Stop()
+    _ACTIVE_STOP = stop
     started = time.time()
     STATE.update(step=0, since=started, took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
@@ -471,7 +546,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             ]
             acted = False
             look_again = False
-            for line in _lines(_stream(msgs)):
+            for line in _stream_lines(msgs, stop):
                 step = parse(line)
                 if step is None:
                     continue
@@ -568,6 +643,8 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     finally:
         desktop_control.GLIDE = False
         stop.close()
+        if _ACTIVE_STOP is stop:
+            _ACTIVE_STOP = None
         if STATE["on"]:  # still armed: the idle clock starts after the run
             STATE["at"] = time.time()
             STATE["took"] = STATE["at"] - started
