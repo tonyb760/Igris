@@ -1,8 +1,11 @@
 """Detect how Igris was installed so we can show the right upgrade
 command (and run the right upgrade command for ``igris self-update``).
 
-Three install paths are supported today:
+Install paths are supported today:
 
+- **Windows installer** (``IgrisSetup.exe`` / ``Install-Igris.ps1``). The
+  package runs from the install folder's ``src/igris`` with no ``.git``;
+  updates come from the latest GitHub Releases installer.
 - **PyPI** (``pip install igris``). The package lives somewhere
   inside ``site-packages``. Upgrade with ``pip install --upgrade igris``.
 - **uv tool** (``uv tool install igris``). Lives in a uv-managed
@@ -60,18 +63,24 @@ def detect_install() -> InstallInfo:
             upgrade_command="uv tool upgrade igris",
         )
 
-    # Editable install: a ``.git`` dir within a few parents of the
-    # package source. Walk up at most ~8 levels — enough for typical
-    # ``<repo>/src/igris/__init__.py`` layouts plus headroom, but
-    # not so deep we wander into home or root.
+    # Source/installed layouts: walk up at most ~8 levels looking for a
+    # project root (pyproject.toml). A .git directory means an editable
+    # checkout; a project root with src/igris but no .git is the Windows
+    # installer layout (the installer excludes .git).
     candidate = pkg_file.parent
     for _ in range(8):
-        if (candidate / ".git").exists() and (candidate / "pyproject.toml").exists():
-            return InstallInfo(
-                kind="editable-git",
-                upgrade_command="igris self-update",
-                repo_root=candidate,
-            )
+        if (candidate / "pyproject.toml").exists():
+            if (candidate / ".git").exists():
+                return InstallInfo(
+                    kind="editable-git",
+                    upgrade_command="igris self-update",
+                    repo_root=candidate,
+                )
+            if (candidate / "src" / "igris").is_dir():
+                return InstallInfo(
+                    kind="installer",
+                    upgrade_command="Download the latest IgrisSetup.exe from https://github.com/tonyb760/Igris/releases/latest",
+                )
         if candidate.parent == candidate:
             break
         candidate = candidate.parent

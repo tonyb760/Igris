@@ -325,6 +325,17 @@ _OPEN_FIRST = re.compile(
 _NUMS = re.compile(r"\d[\d,.]*\d|\d")
 
 
+_FOCUS_REFUSED = "Windows wouldn't let me focus"
+
+
+def _focus_message(result: str) -> str:
+    """Stop clearly when Windows blocks foreground focus."""
+    text = result.strip()
+    if not text.endswith((".", "!", "?")):
+        text += "."
+    return f"{text} Bring that window to the front, then try again."
+
+
 def _opened_name(text: str) -> str:
     """What to read after an open: an app, or a site's browser window ("example")."""
     if _SITE.match(text):
@@ -407,6 +418,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             result = _do(conv, "open", {"text": first[1]}, said, stop, run_tool, "")
             ok = not re.match(r"I couldn't|That isn't|Nothing to", result)
             done_lines.append(f'open "{first[1]}" -> {result[:160]}')
+            if result.startswith(_FOCUS_REFUSED):
+                yield finish(_focus_message(result), "stopped")
+                return
             if result.startswith("Prepared but NOT done"):
                 yield finish(
                     igris_brain._announce(igris_brain._DRAFTS[conv]),
@@ -470,6 +484,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 stop.mark()
                 done_lines.append(f"{line.strip()} -> {result[:160]}")
                 acted = True
+                if result.startswith(_FOCUS_REFUSED):
+                    yield finish(_focus_message(result), "stopped")
+                    return
                 if result.startswith("Prepared but NOT done"):
                     linger = 8.0
                     yield finish(

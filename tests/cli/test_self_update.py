@@ -25,6 +25,7 @@ def _mock_info(kind: str = "pypi") -> InstallInfo:
             "pypi": "pip install --upgrade igris",
             "uv-tool": "uv tool upgrade igris",
             "editable-git": "igris self-update",
+            "installer": "Download the latest IgrisSetup.exe from https://github.com/tonyb760/Igris/releases/latest",
             "unknown": "pip install --upgrade igris",
         }[kind],
         repo_root=Path("/tmp/repo with spaces") if kind == "editable-git" else None,
@@ -183,6 +184,21 @@ def test_failed_upgrade_propagates_exit_code():
     ):
         result = CliRunner().invoke(self_update, ["-y"])
     assert result.exit_code == 3
+
+
+def test_installer_copy_prints_download_instruction_without_subprocess():
+    with (
+        patch(
+            "igris.cli.self_update_cmd.detect_install",
+            return_value=_mock_info("installer"),
+        ),
+        patch("igris.cli.self_update_cmd.subprocess.run") as mock_run,
+    ):
+        result = CliRunner().invoke(self_update, ["-y"])
+    assert result.exit_code == 0
+    assert "IgrisSetup.exe" in result.output
+    assert "releases/latest" in result.output
+    mock_run.assert_not_called()
 
 
 def test_unknown_install_kind_warns_but_proceeds():

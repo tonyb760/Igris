@@ -61,7 +61,7 @@ Your `%USERPROFILE%\.igris` data and `Documents\Knowledge Base` are kept unless 
 
 | Problem | What to check |
 |---|---|
-| SmartScreen warning on setup | Expected for the unsigned v1.0.0 installer; verify SHA-256 from the release notes, then More info → Run anyway |
+| SmartScreen warning on setup | Expected for the unsigned installer (current release v1.0.1); verify SHA-256 from the release notes, then More info → Run anyway |
 | Setup fails or app does not launch | Check `%USERPROFILE%\.igris\install.log` and `install-uv.err.log`; the setup step needs `uv` and Node.js 22+ and internet access for dependencies |
 | Brain/provider errors | Open **Settings → AI Models** or re-run `Install-Igris.ps1 -ConfigureBrainOnly`; check `%USERPROFILE%\.igris\cloud-keys.env` exists without sharing its contents |
 | HUD or server port conflict | Close other Igris instances; the app manages its loopback server/HUD ports automatically where possible |

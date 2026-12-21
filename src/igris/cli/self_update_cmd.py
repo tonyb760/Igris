@@ -93,9 +93,9 @@ def _update_git_checkout(repo_root: Path) -> int:
     "self-update",
     help=(
         "Upgrade Igris to the latest release. Detects how you "
-        "installed (pip, uv tool, editable git) and runs the right "
-        "command. Use --check to only print the upgrade command "
-        "without running it."
+        "installed (Windows installer, pip, uv tool, editable git) and "
+        "runs or prints the right update path. Use --check to only print "
+        "the upgrade command without running it."
     ),
 )
 @click.option(
@@ -125,6 +125,14 @@ def self_update(check: bool, yes: bool) -> None:
         click.echo(f"Upgrade command: {info.upgrade_command}")
 
     if check:
+        return
+
+    if info.kind == "installer":
+        click.echo(
+            "\nThis copy was installed with IgrisSetup.exe. Download and run the "
+            "latest installer from https://github.com/tonyb760/Igris/releases/latest "
+            "- your ~/.igris data and Knowledge Base are kept."
+        )
         return
 
     if info.kind == "unknown":

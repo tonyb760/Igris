@@ -172,6 +172,22 @@ def test_a_leading_open_runs_without_the_model(monkeypatch):
     assert calls == [("open_app", {"name": "Notepad"})]
 
 
+def test_focus_refusal_stops_promptly(monkeypatch):
+    calls, run_tool = _setup(
+        monkeypatch,
+        ['type "12+30="\npress alt+tab\nopen "Notepad"\n'],
+        {"desktop_type": "Windows wouldn't let me focus Calculator."},
+    )
+    said = list(p.run("t", "add 12 and 30", run_tool))
+    acts = [c for c in calls if c[0] != "desktop_elements"]
+    assert acts == [("desktop_type", {"text": "12+30=", "app": "Calculator"})]
+    assert said == [
+        "Windows wouldn't let me focus Calculator. "
+        "Bring that window to the front, then try again."
+    ]
+    assert p.STATE["status"] == "stopped"
+
+
 def test_no_command_is_never_reported_as_done(monkeypatch):
     calls, run_tool = _setup(
         monkeypatch,

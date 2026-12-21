@@ -1,6 +1,6 @@
 ; Inno Setup script for Igris. Compile with scripts\install\build_installer.ps1
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 #define MyAppName "Igris"
 #define MyAppPublisher "Igris"
@@ -29,6 +29,22 @@ WizardStyle=modern
 [Files]
 Source: "..\..\*"; DestDir: "{app}"; Excludes: ".venv,frontend\node_modules,.git,__pycache__,.streamlit,.pytest_cache,*.pyc,dist,rust\target,desktop\src-tauri\binaries\ollama-aarch64-apple-darwin"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\..\scripts\install\Install-Igris.ps1"; DestDir: "{app}\scripts\install"; Flags: ignoreversion
+
+[InstallDelete]
+; Clear source/docs folders before copying so files removed between versions do not
+; linger after an in-place upgrade. Keeps .venv and frontend\node_modules intact.
+Type: filesandordirs; Name: "{app}\.github"
+Type: filesandordirs; Name: "{app}\assets"
+Type: filesandordirs; Name: "{app}\configs"
+Type: filesandordirs; Name: "{app}\deploy"
+Type: filesandordirs; Name: "{app}\desktop"
+Type: filesandordirs; Name: "{app}\docs"
+Type: filesandordirs; Name: "{app}\examples"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\src"
+Type: filesandordirs; Name: "{app}\tests"
+Type: filesandordirs; Name: "{app}\frontend\src"
+Type: filesandordirs; Name: "{app}\frontend\public"
 
 [Icons]
 Name: "{group}\Igris"; Filename: "{app}\.venv\Scripts\pythonw.exe"; IconFilename: "{app}\assets\igris-logo.ico"; Parameters: "-m igris.igris_desktop"; WorkingDir: "{app}"

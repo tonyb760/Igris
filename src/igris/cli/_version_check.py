@@ -1,4 +1,4 @@
-"""Check for newer Igris releases on PyPI."""
+"""Check for newer Igris releases on GitHub Releases."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 _CACHE_PATH = get_config_dir() / "version-check.json"
 _CACHE_TTL = 86400  # 24 hours
-_PYPI_API = "https://pypi.org/pypi/igris/json"
+_RELEASES_API = "https://api.github.com/repos/tonyb760/Igris/releases?per_page=30"
 
 
 def _config_path() -> Path:
@@ -103,7 +103,7 @@ def check_for_updates(command_name: str) -> None:
 
     Honors ``IGRIS_NO_UPDATE_CHECK=1`` and ``CI=true`` — any
     truthy value (``1``, ``true``, ``yes``, ``on``) disables both the
-    PyPI poll and the banner. See ``_check_disabled`` for the full list.
+    GitHub Releases poll and the banner. See ``_check_disabled`` for the full list.
     """
     if command_name not in _CHECK_COMMANDS:
         return
@@ -119,8 +119,9 @@ def _do_check() -> None:
     import igris
 
     current = igris.__version__
-    # A source-build placeholder is not an old release. Comparing it with PyPI
-    # creates a permanent upgrade prompt even when Git is already up to date.
+    # A source-build placeholder is not an old release. Comparing it with
+    # GitHub Releases creates a permanent upgrade prompt even when Git is
+    # already up to date.
     if "unknown" in current.lower():
         return
     latest = _get_latest_version(current)
@@ -148,7 +149,7 @@ def _do_check() -> None:
 
 
 def _get_latest_version(current: str) -> str | None:
-    """Return the latest non-prerelease version string from cache or PyPI.
+    """Return the latest non-prerelease version string from cache or GitHub Releases.
 
     Returns ``None`` on network/parse failures rather than caching a stale
     or empty result. Dev/pre-release versions (``.devN``, ``aN``, ``bN``,
@@ -187,37 +188,61 @@ def _get_latest_version(current: str) -> str | None:
 
 
 def _fetch_latest_stable() -> str | None:
-    """Query PyPI and return the highest non-prerelease version, or ``None``."""
+    """Query GitHub Releases and return the highest stable version, or ``None``."""
     try:
         import urllib.request
 
-        with urllib.request.urlopen(_PYPI_API, timeout=3) as resp:
+        req = urllib.request.Request(
+            _RELEASES_API,
+            headers={
+                "User-Agent": "Igris-Version-Check",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
             data = json.loads(resp.read())
     except Exception as exc:
-        logger.debug("PyPI poll failed: %s", exc)
+        logger.debug("GitHub Releases poll failed: %s", exc)
+        return None
+
+    if not isinstance(data, list):
+        logger.debug("GitHub Releases poll returned unexpected payload")
         return None
 
     try:
         from packaging.version import InvalidVersion, Version
     except ImportError:
-        # Fall back to the raw info.version if packaging isn't installed.
-        return data.get("info", {}).get("version") or None
+        # Fall back to the newest non-prerelease release tag. GitHub returns
+        # releases newest-first; strip a leading v for display.
+        for item in data:
+            if (
+                not isinstance(item, dict)
+                or item.get("draft")
+                or item.get("prerelease")
+            ):
+                continue
+            tag = str(item.get("tag_name") or "").strip()
+            if tag[:1] in ("v", "V"):
+                tag = tag[1:]
+            if tag:
+                return tag
+        return None
 
-    releases = data.get("releases", {})
     stable: list[Version] = []
-    for raw in releases.keys():
+    for item in data:
+        if not isinstance(item, dict) or item.get("draft") or item.get("prerelease"):
+            continue
+        raw = str(item.get("tag_name") or "").strip()
+        if raw[:1] in ("v", "V"):
+            raw = raw[1:]
+        if not raw:
+            continue
         try:
-            v = Version(raw)
+            version = Version(raw)
         except InvalidVersion:
             continue
-        if v.is_prerelease or v.is_devrelease:
+        if version.is_prerelease or version.is_devrelease:
             continue
-        stable.append(v)
+        stable.append(version)
 
-    if stable:
-        return str(max(stable))
-
-    # No stable releases yet — fall back to info.version (handles brand-new
-    # projects that have only published dev releases).
-    info_version = data.get("info", {}).get("version")
-    return info_version or None
+    return str(max(stable)) if stable else None

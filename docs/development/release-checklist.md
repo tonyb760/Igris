@@ -9,7 +9,7 @@ Igris v1 release builds target **Windows 10/11 x64**. Linux and macOS are coming
 - [ ] Secret scan over the full git history is clean; no `.env`, `cloud-keys.env`, API keys, or personal data tracked.
 - [ ] `LICENSE` and `NOTICE` attribution are intact; README platform matrix is accurate (Windows supported; Linux/macOS coming soon; Freefall post-v1).
 - [ ] `SECURITY.md` is present and GitHub private vulnerability reporting is enabled for the public repo.
-- [ ] Version tag is created on the release commit, e.g. `v1.0.0`, and pushed.
+- [ ] Version tag is created on the release commit, e.g. `v1.0.1`, and pushed.
 
 ## Build the Windows installer
 
@@ -19,7 +19,8 @@ Igris v1 release builds target **Windows 10/11 x64**. Linux and macOS are coming
 
 - The installer passes its version to `uv sync` via `SETUPTOOLS_SCM_PRETEND_VERSION`, so installed copies report the tagged version (not `0.0.0+unknown`).
 - Verify `dist\IgrisSetup.exe`: file size, ProductVersion, and SHA-256.
-- The installer is currently **unsigned** (`NotSigned`); state this clearly in the release notes along with the SHA-256 and SmartScreen guidance.
+- To Authenticode-sign the installer, install a trusted code-signing certificate in `Cert:\CurrentUser\My` (or `LocalMachine\My`) and pass its thumbprint: `.\scripts\install\build_installer.ps1 -Version 1.0.2 -CertificateThumbprint <sha1>` (requires `signtool.exe` from the Windows SDK and internet access for the timestamp server).
+- If no trusted certificate is available, the installer is **unsigned** (`NotSigned`); state this clearly in the release notes along with the SHA-256 and SmartScreen guidance.
 
 ## Manual smoke test on a clean Windows profile/VM
 

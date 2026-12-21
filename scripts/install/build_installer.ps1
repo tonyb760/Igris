@@ -1,8 +1,16 @@
 <#
 .SYNOPSIS
   Builds dist\IgrisSetup.exe with Inno Setup (requires ISCC.exe from https://jrsoftware.org/isinfo.php).
+.DESCRIPTION
+  Pass -CertificateThumbprint <sha1> to Authenticode-sign the installer with a
+  code-signing certificate installed in Cert:\CurrentUser\My or
+  Cert:\LocalMachine\My. Signing requires signtool.exe from the Windows SDK.
 #>
-param([string]$Version = "1.0.0")
+param(
+    [string]$Version = "1.0.1",
+    [string]$CertificateThumbprint = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
+)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
@@ -21,6 +29,34 @@ if (Test-Path $stage) { Remove-Item -Path $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 & $iscc "/DMyAppVersion=$Version" "/O$stage" (Join-Path $PSScriptRoot "igris.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
-Copy-Item -Path (Join-Path $stage "IgrisSetup.exe") -Destination (Join-Path $dist "IgrisSetup.exe") -Force
+$out = Join-Path $dist "IgrisSetup.exe"
+Copy-Item -Path (Join-Path $stage "IgrisSetup.exe") -Destination $out -Force
 Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue
+
+if ($CertificateThumbprint) {
+    $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+    if (-not $signtool) {
+        $sdkRoots = @(
+            "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
+            "$env:ProgramFiles\Windows Kits\10\bin"
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        foreach ($sdkRoot in $sdkRoots) {
+            $candidate = Get-ChildItem -Path $sdkRoot -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1
+            if ($candidate) { $signtool = $candidate.FullName; break }
+        }
+    }
+    if (-not $signtool) { throw "signtool.exe not found. Install the Windows SDK or add signtool to PATH." }
+    & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $out
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
+    $sig = Get-AuthenticodeSignature $out
+    Write-Host "Signed installer: $($sig.Status) - $($sig.SignerCertificate.Subject)"
+    if ($sig.Status -ne "Valid") {
+        Write-Warning "Signature status is $($sig.Status); use a trusted code-signing certificate for SmartScreen trust."
+    }
+} else {
+    Write-Warning "IgrisSetup.exe is unsigned. Pass -CertificateThumbprint <sha1> with a trusted code-signing certificate in Cert:\CurrentUser\My to sign it."
+}
 Write-Host "Installer built in $dist"
