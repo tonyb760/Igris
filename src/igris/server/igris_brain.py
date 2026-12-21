@@ -2453,6 +2453,34 @@ def igris_speak(req: _SpeakRequest, request: Request) -> Response:
     )
 
 
+class _VoicePrefRequest(BaseModel):
+    engine: str = Field(default="igris", max_length=20)
+    igris_voice: str = Field(default="", max_length=80)
+    kokoro_voice: str = Field(default="", max_length=80)
+    speed: float = 1.0
+
+
+@igris_router.get("/v1/igris/voice-preference")
+def igris_voice_preference_get(request: Request) -> dict[str, Any]:
+    _check(request)
+    from igris import igris_voice
+
+    return igris_voice.get_voice_preference()
+
+
+@igris_router.post("/v1/igris/voice-preference")
+def igris_voice_preference_set(req: _VoicePrefRequest, request: Request) -> dict[str, Any]:
+    _check(request, json_body=True)
+    from igris import igris_voice
+
+    try:
+        return igris_voice.set_voice_preference(
+            req.engine, req.igris_voice, req.kokoro_voice, req.speed
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @igris_router.get("/v1/igris/actions")
 def igris_actions(request: Request, limit: int = 100) -> dict[str, Any]:
     _check(request)
@@ -2903,7 +2931,17 @@ def igris_events(
         "pilot_since": pilot_mode.STATE["since"],
         "pilot_took": pilot_mode.STATE["took"],
         "owner_lock": owner_lock.locked(),
+        "voice_pref": _voice_preference_for_events(),
     }
+
+
+def _voice_preference_for_events() -> dict[str, Any]:
+    try:
+        from igris import igris_voice
+
+        return igris_voice.get_voice_preference()
+    except Exception:  # noqa: BLE001 - events must still work without voice config
+        return {}
 
 
 if __name__ == "__main__":  # quick self-check of the confirmation rules

@@ -56,6 +56,12 @@ const KOKORO_VOICES = [
   ['bm_lewis', 'Lewis — British male (weaker)'],
   ['hf_alpha', 'Alpha — Hindi female'],
   ['hm_omega', 'Omega — Hindi male'],
+  ['ff_siwis', 'Siwis — French female'],
+  ['ef_dora', 'Dora — Spanish female'],
+  ['em_alex', 'Alex — Spanish male'],
+  ['em_santa', 'Santa — Spanish male'],
+  ['if_sara', 'Sara — Italian female'],
+  ['im_nicola', 'Nicola — Italian male'],
 ] as const;
 
 const IGRIS_VOICES = [
@@ -71,6 +77,15 @@ const IGRIS_VOICES = [
   ['en-US-EmmaNeural', 'Emma — US female'],
   ['en-GB-HollieNeural', 'Hollie — UK female'],
   ['en-IN-NeerjaNeural', 'Neerja — India female'],
+  ['fr-FR-YvesNeural', 'Yves — French male'],
+  ['fr-FR-YvetteNeural', 'Yvette — French female'],
+  ['es-ES-AlvaroNeural', 'Álvaro — Spanish male'],
+  ['es-ES-ElviraNeural', 'Elvira — Spanish female'],
+  ['es-ES-XimenaNeural', 'Ximena — Spanish female'],
+  ['it-IT-DiegoNeural', 'Diego — Italian male'],
+  ['it-IT-IsabellaNeural', 'Isabella — Italian female'],
+  ['de-DE-ChristophNeural', 'Christoph — German male'],
+  ['de-DE-TanjaNeural', 'Tanja — German female'],
 ] as const;
 
 type Settings = {
@@ -320,6 +335,38 @@ export function IgrisPage() {
   const [previewNote, setPreviewNote] = useState('');
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    // Keep the desktop app's voice in sync with the HUD's selected engine/voice.
+    if (onPhone()) return;
+    const payload = JSON.stringify({
+      engine: settings.engine === 'browser' ? 'igris' : settings.engine,
+      igris_voice: settings.igrisVoice,
+      kokoro_voice: settings.kokoroVoice,
+      speed: settings.rate,
+    });
+    let cancelled = false;
+    let timer = 0;
+    const send = async (attempt: number) => {
+      if (cancelled) return;
+      try {
+        const r = await fetch(`${hub()}/v1/igris/voice-preference`, {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: payload,
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      } catch {
+        if (!cancelled && attempt < 30) {
+          timer = window.setTimeout(() => void send(attempt + 1), 1500);
+        }
+      }
+    };
+    timer = window.setTimeout(() => void send(0), 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [settings.engine, settings.igrisVoice, settings.kokoroVoice, settings.rate]);
   const [showSettings, setShowSettings] = useState(() => new URLSearchParams(window.location.search).has('settings'));
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
   const [exiting, setExiting] = useState(false);
@@ -2566,14 +2613,14 @@ export function IgrisPage() {
                     else update({ engine: 'igris', igrisVoice: id });
                   }}
                 >
-                  <optgroup label="Igris — Edge neural (needs internet)">
+                  <optgroup label="Igris — Edge neural (EN/FR/ES/IT/DE, needs internet)">
                     {IGRIS_VOICES.map(([id, name]) => (
                       <option key={id} value={`igris:${id}`}>
                         {name}
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="Kokoro — local (offline)">
+                  <optgroup label="Kokoro — local (EN/FR/ES/IT/HI, offline)">
                     {KOKORO_VOICES.map(([id, name]) => (
                       <option key={id} value={`kokoro:${id}`}>
                         {name}

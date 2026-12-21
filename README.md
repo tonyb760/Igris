@@ -288,6 +288,44 @@ Use `IGRIS_BRAIN_MODEL=<model-id>` to override any provider's default model. If 
 
 ---
 
+## Voices
+
+Choose the voice engine and voice in **Settings → Voice**, then use **Preview voice** to audition it before speaking. Picking a Kokoro voice automatically switches the engine to **Kokoro (local)**; picking an Edge voice switches to **Igris (Edge neural)**. The selection is saved in `~/.igris/voice.json` and applies to both the HUD and the desktop app's spoken replies.
+
+| Engine | Network | Voice list |
+|---|---|---|
+| **Igris** (default) | Edge neural voices need internet; adds a metallic Aurora effect | 21 presets across English, French, Spanish, Italian and German |
+| **Kokoro** | Local/offline (`kokoro` package; first sentence may take a few seconds on CPU) | 21 presets across English, French, Spanish, Italian and Hindi |
+| **Instant** | Browser/Edge Web Speech voices | Voices installed in Windows/Edge (US, UK, India English) |
+| **Private voice** | Offline Windows SAPI (desktop tray toggle) | Installed Windows SAPI voices |
+
+### Igris — Edge neural voices
+
+| Language | Voices |
+|---|---|
+| English (US) | Christopher *(default, deep)*, Andrew, Brian, Guy, Roger, Eric — male; Ava, Emma — female |
+| English (UK) | Oliver — male; Hollie — female |
+| English (India) | Prabhat — male; Neerja — female |
+| French | Yves — male; Yvette — female |
+| Spanish | Álvaro — male; Elvira, Ximena — female |
+| Italian | Diego — male; Isabella — female |
+| German | Christoph — male; Tanja — female |
+
+### Kokoro — local voices
+
+| Language | Voices |
+|---|---|
+| English (US) | Heart *(best)*, Bella, Nicole, Sarah — female; Fenrir, Michael, Puck — male; Adam — weaker |
+| English (UK) | Emma, Isabella — female; George, Fable — male; Lewis — weaker |
+| Hindi | Alpha — female; Omega — male |
+| French | Siwis — female |
+| Spanish | Dora — female; Alex, Santa — male |
+| Italian | Sara — female; Nicola — male |
+
+Kokoro's quality grades come from its official `VOICES.md`. The Hindi/English voices use the existing language setting; the French, Spanish, Italian and German voices are available for multilingual replies and previews. The **Language you speak** setting still controls reply language/instructions and recognition language (English variants and Hindi).
+
+---
+
 ## Everything it does
 
 - 🎙️ **Hands-free voice.** Offline **"Igris"** wake word, local faster-whisper speech-to-text, and a deep metallic voice (Edge neural TTS or offline SAPI/Kokoro). Say *"learn my voice"* to redo Voice ID or *"forget my voice"* to turn it off. Igris skips loopback devices like Stereo Mix and auto-picks a real microphone (preferring a headset); choose any mic in **Settings -> Microphone** when your PC has several (the desktop app also has a **Microphone** submenu in the tray menu). Say *"stop listening"* to switch the mic off and *"start listening"* to bring it back hands-free. Igris waits about 3.5 s of silence before ending your turn (adjust 3-5 s in Settings; desktop app: pause_s in desktop.json).

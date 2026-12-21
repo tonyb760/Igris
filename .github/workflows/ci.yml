@@ -115,6 +115,7 @@ jobs:
             tests/test_desktop_server_restart.py \
             tests/test_desktop_voice_history.py \
             tests/test_igris_speak_voice.py \
+            tests/test_voice_preference.py \
             tests/test_quit_app.py \
             tests/test_self_dev.py \
             tests/test_self_dev_gate.py \

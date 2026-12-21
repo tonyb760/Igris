@@ -565,6 +565,12 @@ class Mouth:
         self.busy = False
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
+        self.voice_pref = {
+            "engine": "igris",
+            "igris_voice": "",
+            "kokoro_voice": "",
+            "speed": 1.0,
+        }
         self._sapi = None
         from igris import igris_voice
 
@@ -595,10 +601,38 @@ class Mouth:
     def speaking(self) -> bool:
         return self.busy or not self.q.empty() or not self.ready.empty()
 
-    def _edge(self, text: str) -> np.ndarray | None:
+    def set_voice_pref(self, pref: object) -> None:
+        if not isinstance(pref, dict):
+            return
+        try:
+            speed = float(pref.get("speed", 1.0))
+        except (TypeError, ValueError):
+            speed = 1.0
+        self.voice_pref = {
+            "engine": str(pref.get("engine") or "igris"),
+            "igris_voice": str(pref.get("igris_voice") or ""),
+            "kokoro_voice": str(pref.get("kokoro_voice") or ""),
+            "speed": max(0.7, min(1.5, speed)),
+        }
+
+    def _edge(self, text: str, voice: str | None = None):
         from igris import igris_voice
 
-        return igris_voice.synth(text, self.s.get("voice") or None)
+        return igris_voice.synth(text, voice or self.s.get("voice") or None)
+
+    def _kokoro(self, text: str, voice: str, speed: float):
+        import io
+
+        import soundfile as sf
+
+        r = httpx.post(
+            f"{API}/v1/speech/synthesize",
+            json={"text": text, "voice_id": voice, "speed": speed},
+            timeout=120,
+        )
+        r.raise_for_status()
+        data, sr = sf.read(io.BytesIO(r.content), dtype="float32")
+        return data, sr
 
     def _local(self, text: str, gen: int) -> None:
         import comtypes.client
@@ -616,8 +650,23 @@ class Mouth:
                 continue
             audio = None
             if not self.s["private_voice"]:
+                pref = dict(self.voice_pref)
+                engine = pref.get("engine") or "igris"
+                igris_voice = pref.get("igris_voice") or self.s.get("voice") or ""
+                kokoro_voice = pref.get("kokoro_voice") or "bm_george"
+                speed = float(pref.get("speed") or 1.0)
                 try:
-                    audio = self._edge(text)
+                    if engine == "kokoro":
+                        try:
+                            audio = self._kokoro(text, kokoro_voice, speed)
+                        except Exception as exc:
+                            log.warning(
+                                "Kokoro voice failed (%s); using Edge voice",
+                                type(exc).__name__,
+                            )
+                            audio = self._edge(text, igris_voice or None)
+                    else:
+                        audio = self._edge(text, igris_voice or None)
                 except Exception as exc:
                     log.warning(
                         "Online voice failed (%s); using the offline voice",
@@ -1634,6 +1683,9 @@ class IgrisApp:
                 self.pilot = (
                     (d.get("pilot_status") or "ready") if d.get("pilot_on") else ""
                 )
+                pref = d.get("voice_pref")
+                if isinstance(pref, dict):
+                    self.mouth.set_voice_pref(pref)
                 self.pilot_info = {
                     k: d.get(f"pilot_{k}") or 0 for k in ("step", "since", "took")
                 }

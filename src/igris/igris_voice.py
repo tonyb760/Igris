@@ -9,14 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 import threading
 import time
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 VOICE = os.environ.get("IGRIS_VOICE", "en-US-ChristopherNeural")
+_VOICE_ENGINES = ("igris", "kokoro", "browser")
+_PREF_CACHE: dict[str, Any] | None = None
 PITCH = os.environ.get("IGRIS_PITCH", "-12Hz")
 RATE = os.environ.get("IGRIS_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
@@ -39,6 +44,88 @@ def is_hindi(text: str) -> bool:
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
     return hits >= 2 and hits >= 0.25 * len(words)
+
+
+def _pref_path() -> Path:
+    from igris.core.paths import get_config_dir
+
+    return get_config_dir() / "voice.json"
+
+
+def _voice_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,64}", name):
+        raise ValueError("Unknown voice name")
+    return name
+
+
+def get_voice_preference() -> dict[str, Any]:
+    """The HUD/desktop shared voice selection (persisted in ~/.igris/voice.json)."""
+    global _PREF_CACHE
+    if _PREF_CACHE is not None:
+        return dict(_PREF_CACHE)
+    pref: dict[str, Any] = {
+        "engine": "igris",
+        "igris_voice": VOICE,
+        "kokoro_voice": "bm_george",
+        "speed": 1.0,
+    }
+    try:
+        data = json.loads(_pref_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if isinstance(data, dict):
+        engine = str(data.get("engine") or "igris").strip().lower()
+        if engine in _VOICE_ENGINES:
+            pref["engine"] = engine
+        for key in ("igris_voice", "kokoro_voice"):
+            try:
+                value = _voice_name(str(data.get(key) or ""))
+                if value:
+                    pref[key] = value
+            except ValueError:
+                pass
+        try:
+            pref["speed"] = max(0.7, min(1.5, float(data.get("speed", 1.0))))
+        except (TypeError, ValueError):
+            pass
+    _PREF_CACHE = pref
+    return dict(pref)
+
+
+def set_voice_preference(
+    engine: str = "igris",
+    igris_voice: str = "",
+    kokoro_voice: str = "",
+    speed: float = 1.0,
+) -> dict[str, Any]:
+    """Save the selected voice engine/voices/speed for the HUD and desktop app."""
+    global _PREF_CACHE
+    pref = get_voice_preference()
+    eng = (engine or "igris").strip().lower()
+    if eng not in _VOICE_ENGINES:
+        raise ValueError("Unknown voice engine")
+    if igris_voice.strip():
+        pref["igris_voice"] = _voice_name(igris_voice)
+    if kokoro_voice.strip():
+        pref["kokoro_voice"] = _voice_name(kokoro_voice)
+    pref["engine"] = eng
+    try:
+        pref["speed"] = max(0.7, min(1.5, float(speed)))
+    except (TypeError, ValueError):
+        pass
+    path = _pref_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(pref, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise ValueError(f"Could not save voice preference: {exc}") from exc
+    _PREF_CACHE = pref
+    return dict(pref)
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
