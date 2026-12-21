@@ -1,12 +1,12 @@
 # Code signing policy
 
-**Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+**Current status: signing is not enabled yet — Igris release installers are unsigned, and release notes include SHA-256 checksums and SmartScreen guidance.**
 
-Igris participates in the SignPath Foundation open-source code signing program. Windows release artifacts built from this repository are signed through SignPath.io once a release signing request is reviewed and approved.
+Igris plans to use free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org), once the project is accepted into the SignPath Foundation open-source program and signing is enabled. When active, Windows release artifacts built from this repository will be signed through SignPath.io after each release signing request is reviewed and approved.
 
 ## Scope
 
-Signed artifacts may include:
+When signing is enabled, signed artifacts may include:
 
 - `IgrisSetup.exe` — the Windows 10/11 installer produced by the Windows installer GitHub Actions workflow from this repository's source code.
 

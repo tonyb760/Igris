@@ -41,12 +41,14 @@ Or build the installer from source (requires Inno Setup 6):
 
 ## Code signing policy
 
-**Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+**Current status: release installers are unsigned.** Signing is not enabled yet; verify downloads with the SHA-256 published in the release notes.
+
+When signing is enabled, we plan to use free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - Committers and reviewers: [Tony (@tonyb760)](https://github.com/tonyb760)
 - Approvers: [Tony (@tonyb760)](https://github.com/tonyb760)
 - Privacy: Igris does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it; external usage analytics are disabled. See [Telemetry and analytics](telemetry.md).
-- Full policy: [CODE_SIGNING_POLICY.md](https://github.com/tonyb760/Igris/blob/main/CODE_SIGNING_POLICY.md). Until SignPath approval, release installers are unsigned and the release notes say so.
+- Full policy: [CODE_SIGNING_POLICY.md](https://github.com/tonyb760/Igris/blob/main/CODE_SIGNING_POLICY.md).
 
 ## Other platforms
 
