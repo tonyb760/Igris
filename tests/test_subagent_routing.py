@@ -80,6 +80,19 @@ def test_checklist_worker_generates_requested_content(monkeypatch):
     )
 
 
+def test_helper_model_has_room_for_a_complete_response(monkeypatch):
+    from igris.server import igris_brain
+
+    calls = []
+    monkeypatch.setattr(
+        igris_brain,
+        "_chat_text",
+        lambda messages, **kwargs: calls.append(kwargs) or "Complete answer.",
+    )
+    assert subagents._ask_model([{"role": "user", "content": "Draft a checklist"}])
+    assert calls[0]["max_tokens"] >= 1200
+
+
 @pytest.mark.parametrize("policy", ["ask", "deny"])
 def test_knowledge_worker_respects_permission(monkeypatch, policy):
     from igris.server import permissions, second_brain
