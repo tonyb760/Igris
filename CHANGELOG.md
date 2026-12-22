@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Desktop wake-word false triggers:** wake candidates now require ~320 ms of real speech energy and are confirmed by the stronger base speech model; candidate wakes are ignored while Igris is speaking or just after.
 - Desktop wake confirmations are logged (`Wake confirmed` / `Wake ignored (not confirmed)`) for troubleshooting.
 - Rebuilt `~/.igris/voice.json` preference validation for language, call name, reply style, speech recognition accuracy and voice packs; existing files remain backward compatible (missing packs mean all packs).
+- Igris voice FX falls back to pure numpy when optional `scipy` is not installed, so `/v1/igris/speak` works in minimal installs and CI.
 
 ## [1.0.3] - 2026-12-21
 
