@@ -22,6 +22,10 @@
 
 **[⚡ Quick start](#quick-start)** · [🖥️ Platform support](#platform-support) · [🗣️ What you can say](#what-you-can-say) · [📸 Screenshots](#screenshots) · [🧠 AI models](#ai-models) · [✨ Everything it does](#everything-it-does) · [🔒 Privacy](#privacy-and-security) · [🙏 Credits](#credits-and-license)
 
+### [⬇️ Download IgrisSetup.exe for Windows](https://github.com/tonyb760/Igris/releases/latest)
+
+Windows 10/11 · Free & open source · Unsigned installer ([verify SHA-256](https://github.com/tonyb760/Igris/releases/latest)) · Linux & macOS coming soon
+
 </div>
 
 ---
@@ -458,3 +462,12 @@ When signing is enabled, we plan to use free code signing provided by [SignPath.
 
 - 🙏 **[Credits](NOTICE)** — upstream projects, authors, voice models and bundled assets.
 - 📄 **[License](LICENSE)** — Apache License 2.0.
+
+## Support Igris
+
+Igris is free and open source. If it saves you time:
+
+- ⭐ **[Star the repository](https://github.com/tonyb760/Igris)** so more Windows users can find it.
+- 🐛 **[Report a bug or request a feature](https://github.com/tonyb760/Igris/issues)**.
+- 💬 **Share your setup or ask questions** in **[Discussions](https://github.com/tonyb760/Igris/discussions)**.
+- 📣 **Tell someone about it** — the [launch kit](docs/launch-kit.md) has ready-to-post blurbs, demo storyboards and a 7-day sharing plan.
