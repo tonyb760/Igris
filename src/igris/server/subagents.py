@@ -220,12 +220,12 @@ def _do_research(task: str) -> str:
     return (answer.strip() + ("\nSources: " + links if links else ""))[:1500]
 
 
-def _work(kind: str, task: str) -> str:
+def _work(kind: str, task: str, *, knowledge_approved: bool = False) -> str:
     if kind == "knowledge":
         from igris.server import permissions, second_brain
 
         policy = permissions.policy("second_brain_search")
-        if policy != "allow":
+        if policy != "allow" and not (policy == "ask" and knowledge_approved):
             return f"Knowledge Base search requires permission (policy: {policy})."
         hits = second_brain.search(task, limit=5)
         if not hits:
@@ -296,12 +296,14 @@ def _finish_batch_if_done(batch: str) -> None:
     )
 
 
-def _run(job_id: int, batch: str) -> None:
+def _run(job_id: int, batch: str, knowledge_approved: bool = False) -> None:
     try:
         job = get_job(job_id)
         _update(job_id, status="running", started_at=time.time())
         kind = _detect_kind(job["task"], job["kind"])
-        result = str(_work(kind, job["task"]) or "").strip()
+        result = str(
+            _work(kind, job["task"], knowledge_approved=knowledge_approved) or ""
+        ).strip()
         _update(job_id, status="done", result=result[:3000], finished_at=time.time())
     except Exception as exc:
         logger.warning("Sub-agent #%s failed: %s", job_id, exc)
@@ -318,8 +320,7 @@ def _run(job_id: int, batch: str) -> None:
             logger.debug("Sub-agent batch check failed", exc_info=True)
 
 
-def spawn(tasks: Any) -> list[dict[str, Any]]:
-    _ensure()
+def normalize_tasks(tasks: Any) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     if isinstance(tasks, str):
         tasks = [t for t in tasks.splitlines() if t.strip()]
@@ -344,6 +345,12 @@ def spawn(tasks: Any) -> list[dict[str, Any]]:
             break
     if not items:
         raise ValueError("Provide one to four subtasks for the helpers.")
+    return items
+
+
+def spawn(tasks: Any, *, knowledge_approved: bool = False) -> list[dict[str, Any]]:
+    _ensure()
+    items = normalize_tasks(tasks)
     batch = uuid.uuid4().hex[:8]
     now = time.time()
     ids: list[int] = []
@@ -355,9 +362,16 @@ def spawn(tasks: Any) -> list[dict[str, Any]]:
             )
             ids.append(cur.lastrowid)
         conn.commit()
-    for jid in ids:
+    for jid, item in zip(ids, items):
+        approved = (
+            knowledge_approved
+            and _detect_kind(item["task"], item["kind"]) == "knowledge"
+        )
         threading.Thread(
-            target=_run, args=(jid, batch), daemon=True, name=f"igris-helper-{jid}"
+            target=_run,
+            args=(jid, batch, approved),
+            daemon=True,
+            name=f"igris-helper-{jid}",
         ).start()
     return [get_job(jid) for jid in ids]
 
@@ -425,11 +439,16 @@ TOOLS = [
 NAMES = {t["function"]["name"] for t in TOOLS}
 
 
-def run(name: str, args: dict[str, Any], said: str) -> Any:
+def run(
+    name: str, args: dict[str, Any], said: str, *, knowledge_approved: bool = False
+) -> Any:
     args = args or {}
     try:
         if name == "spawn_subagents":
-            jobs = spawn(args.get("tasks") or args.get("subtasks") or [])
+            jobs = spawn(
+                args.get("tasks") or args.get("subtasks") or [],
+                knowledge_approved=knowledge_approved,
+            )
             labels = ", ".join(f"#{j['id']} {j['title']}" for j in jobs)
             return f"Started {len(jobs)} helpers in parallel: {labels}. I'll let you know when they're done."
         if name == "subagent_status":
