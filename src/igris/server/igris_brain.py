@@ -981,7 +981,13 @@ def _run_tool(conv: str, name: str, args: dict[str, Any], said: str = "") -> str
 
 
 def _run_tool_raw(
-    conv: str, name: str, args: dict[str, Any], said: str = "", _perm_ok: bool = False
+    conv: str,
+    name: str,
+    args: dict[str, Any],
+    said: str = "",
+    _perm_ok: bool = False,
+    *,
+    _knowledge_ok: bool = False,
 ) -> str:
     from igris import owner_lock
     from igris.server import permissions, profiles
@@ -1042,7 +1048,47 @@ def _run_tool_raw(
         if mod is not None:
             if hasattr(mod, "set_conversation"):
                 mod.set_conversation(conv)
-            result = mod.run(name, args, said)
+            if name == "spawn_subagents":
+                from igris.server import subagents
+
+                tasks = subagents.normalize_tasks(
+                    args.get("tasks") or args.get("subtasks") or []
+                )
+                queries = [
+                    item["task"]
+                    for item in tasks
+                    if subagents._detect_kind(item["task"], item["kind"]) == "knowledge"
+                ]
+                if (
+                    queries
+                    and permissions.policy("second_brain_search") == "ask"
+                    and not _knowledge_ok
+                ):
+                    question = (
+                        "Permission Center: allow these background helpers to search the Knowledge Base once?\n"
+                        + "\n".join(
+                            f"{i}. {query}" for i, query in enumerate(queries, 1)
+                        )
+                        + "\nSay yes to allow this batch once, or no to cancel."
+                    )
+                    draft = _DRAFTS.setdefault(
+                        conv,
+                        {
+                            "ts": time.time(),
+                            "kind": "perm",
+                            "name": name,
+                            "args": {"tasks": tasks},
+                            "said": said,
+                            "say": question,
+                            "knowledge_helpers": True,
+                        },
+                    )
+                    return _announce(draft)
+                result = subagents.run(
+                    name, {"tasks": tasks}, said, knowledge_approved=_knowledge_ok
+                )
+            else:
+                result = mod.run(name, args, said)
             if isinstance(result, dict) and "page" in result:
                 return untrusted.format("a web page", json.dumps(result["page"]))
             if isinstance(result, dict) and "final" in result:
@@ -1263,6 +1309,7 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
                 draft.get("args") or {},
                 draft.get("said", ""),
                 _perm_ok=True,
+                _knowledge_ok=draft.get("knowledge_helpers") is True,
             )
             try:
                 log_action(
@@ -1960,6 +2007,9 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
         return
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:
+        if draft.get("knowledge_helpers") and (_YES.match(last) or _NO.match(last)):
+            yield "That Knowledge Base permission request expired. Please ask again."
+            return
         draft = None
     if draft is not None:
         done = _approved(conv, draft, last)
@@ -2218,6 +2268,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
             convo.append(
                 {"role": "tool", "tool_call_id": call.get("id", ""), "content": result}
             )
+            if _DRAFTS.get(conv, {}).get("knowledge_helpers"):
+                break
         if conv in _DRAFTS:
             # Read the draft back from code, not the model: what the user
             # approves is exactly what would be sent (no paraphrased recipient).
@@ -2568,9 +2620,7 @@ async def igris_voice_catalog_set(
             request.app.state.voice_download_tasks = tasks
         tasks[:] = [task for task in tasks if not task.done()]
         tasks.append(
-            asyncio.create_task(
-                asyncio.to_thread(_download_enabled_kokoro, missing)
-            )
+            asyncio.create_task(asyncio.to_thread(_download_enabled_kokoro, missing))
         )
     return _voice_catalog_response(request)
 
