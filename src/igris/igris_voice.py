@@ -248,7 +248,9 @@ def _lowpass_fallback(x: np.ndarray, sr: int, cutoff: float = 260.0) -> np.ndarr
     fc = min(0.49, cutoff / float(sr))
     kernel = 2 * fc * np.sinc(2 * fc * n) * np.hanning(taps)
     total = float(kernel.sum()) or 1.0
-    return np.convolve(x, kernel / total, mode="same").astype(np.float32)
+    conv = np.convolve(x, kernel / total, mode="full")
+    start = (taps - 1) // 2
+    return conv[start : start + len(x)].astype(np.float32)
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:

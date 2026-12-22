@@ -101,6 +101,11 @@ def test_igris_voice_fx_falls_back_without_scipy(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "scipy", None)
     monkeypatch.setitem(sys.modules, "scipy.signal", None)
+    short = np.zeros(32, dtype=np.float32)
+
+    short_out = igris_voice.fx(short, 24000, amount=1.0)
+    assert short_out.shape == short.shape
+
     audio = np.sin(np.linspace(0, 200, 4096)).astype(np.float32)
 
     out = igris_voice.fx(audio, 24000, amount=1.0)
