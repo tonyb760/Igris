@@ -22,9 +22,11 @@ Say “Igris” to get started. Run the AI on your PC with Ollama or connect you
 
 ## 🎬 See Igris in Action
 
-https://github.com/user-attachments/assets/38b52d9a-6c5f-46f6-97c9-627f3376518b
+[![Watch the Igris v1.0.4 launch showcase](assets/launch/igris-showcase-poster.jpg)](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4)
 
-*15-second animated preview of the Igris interface.* [Watch the MP4](assets/launch/igris-demo-short.mp4) · [Browse screenshots](#screenshots)
+**[▶ Watch the 57-second flagship video](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4)** · [26-second quick demo](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-GitHub-Demo.mp4) · [Captions](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.srt) · [Browse screenshots](#screenshots)
+
+*Real Igris v1.0.4 interactions using fictional demo data: typed commands, local knowledge search, Windows desktop control, cited research and a reviewed code fix. The videos are silent.*
 
 <a name="why-igris"></a>
 
@@ -72,6 +74,13 @@ The **Aurora orb** shows when Igris is listening, thinking or speaking. The desk
 
 ![Aurora command center showing the orb, live captions and text input](docs/screenshots/hud-orb.png)
 
+<details>
+<summary>See the Sentinel humanoid interface</summary>
+
+![Sentinel humanoid hologram in the Igris command center](docs/screenshots/showcase-sentinel.png)
+
+</details>
+
 <a name="command-center"></a>
 
 ## 🌐 Command Center
@@ -92,13 +101,13 @@ The panels below use sample data.
 
 | **Missions** - tasks, goals and projects, by voice or HUD | **Knowledge** - local, read-only Second Brain search |
 | --- | --- |
-| ![Missions panel](docs/screenshots/hud-missions.png) | ![Knowledge panel](docs/screenshots/hud-knowledge.png) |
+| ![Missions panel](docs/screenshots/hud-missions.png) | ![Knowledge panel](docs/screenshots/showcase-knowledge.png) |
 | **Autopilot** - scheduled briefings, reminders, email and web-page watches | **Routines** - teach Igris a routine by voice, replay it later |
 | ![Autopilot panel](docs/screenshots/hud-autopilot.png) | ![Routines section](docs/screenshots/hud-routines.png) |
 | **Research** - background cited research and artifacts (PDF/DOCX/XLSX export) | **Code** - voice coding jobs with diff review, Apply / Discard |
-| ![Research panel](docs/screenshots/hud-research.png) | ![Code panel](docs/screenshots/hud-code.png) |
+| ![Research panel](docs/screenshots/hud-research.png) | ![Code panel](docs/screenshots/showcase-code.png) |
 | **Meeting** - meeting and lecture notes with live transcription and translation | **Connect** - Google Workspace, GitHub, RSS feeds and MCP servers |
-| ![Meeting panel](docs/screenshots/hud-meeting.png) | ![Connect panel](docs/screenshots/hud-connect.png) |
+| ![Meeting panel](docs/screenshots/showcase-meeting.png) | ![Connect panel](docs/screenshots/hud-connect.png) |
 | **Access** - custom wake word and family/guest voice profiles | **Permission Center** - per-tool Allow / Ask / Deny policy |
 | ![Access panel](docs/screenshots/hud-access.png) | ![Permissions panel](docs/screenshots/hud-permissions.png) |
 
@@ -204,7 +213,13 @@ Choose from **42 voice presets across six languages**. In **Settings → Voice**
 
 Talon reads the active window through Windows UI Automation and moves the pointer to operate its controls. Watch the **TALON** indicator and the Aurora cursor as it works. The expected result in Calculator is **42**.
 
-![Talon mode indicator in the Igris desktop interface](docs/screenshots/hud-talon.png)
+<p align="center">
+  <img src="docs/screenshots/showcase-talon.png" alt="Talon completed the typed Windows Calculator request" width="600">
+  &nbsp;
+  <img src="docs/screenshots/showcase-calculator.png" alt="Actual Windows Calculator result showing 12 plus 30 equals 42" width="155">
+</p>
+
+*Actual Igris v1.0.4 demonstration: Talon opened Calculator and completed 12 + 30 = 42.*
 
 **To stop**, press **Esc twice**, move the mouse between actions or say “Stop Talon.” Talon also turns off after five idle minutes. To disable desktop control, set `IGRIS_DISABLE_DESKTOP_CONTROL=1`.
 
@@ -216,7 +231,7 @@ Talon reads the active window through Windows UI Automation and moves the pointe
 2. **Describe the change.** Igris works in a separate Git worktree, where it can edit files and run allowed tests and builds.
 3. **Review the diff.** Inspect the patch and test results. **Apply** brings the changes into your working tree without committing them. **Discard** removes the temporary worktree.
 
-![A coding job with a proposed change ready to review](docs/screenshots/hud-code.png)
+![A coding job with a proposed change ready to review](docs/screenshots/showcase-code.png)
 
 <a name="privacy-and-security"></a>
 
