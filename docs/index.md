@@ -30,6 +30,7 @@ See [Installation](getting-started/installation.md), [Downloads](downloads.md), 
 ## What Igris does
 
 - **Voice-first desktop assistant:** offline "Igris" wake word, local Whisper speech-to-text, Voice ID profiles, spoken replies, and hands-free listening.
+- **Voices and languages:** 42 Edge neural and local Kokoro voices in installable packs, previews in each voice's own language, and French, Spanish, Italian, German and Hindi support across the HUD and desktop app.
 - **Aurora orb + HUD:** always-on-top orb widget, tray menu, and a full-screen HUD at `/igris` with Missions, Knowledge, Autopilot, Research, Code, Meeting, Connect, Access, and Settings panels.
 - **Talon mode (Windows):** Windows UI Automation plus mouse/keyboard automation with an Aurora cursor, **TALON** status pill, Permission Center, confirmation gates, action log, password-field refusal, and **Esc-twice** stop.
 - **Bring your own brain:** direct cloud providers, local Ollama, or custom OpenAI-compatible endpoints; switch models in Settings → AI Models.

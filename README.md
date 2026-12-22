@@ -101,7 +101,7 @@ HUD screenshots below use sample data (the AI Models example shows a real signed
 
 ## Quick start
 
-You need **Windows 10/11** and a microphone (the HUD also accepts typed messages). For voice, a **wired headset or USB microphone is recommended**; many modern built-in laptop microphones work well in a quiet room, while Bluetooth/array mics can pick up more echo and room noise. The Windows installer bundles the built HUD and installs [uv](https://docs.astral.sh/uv/getting-started/installation/) automatically if it is missing; [Node.js 24+](https://nodejs.org) is only needed for source installs/HUD development. Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
+You need **Windows 10/11** and a microphone (the HUD also accepts typed messages). For voice, a **wired headset or USB microphone is recommended**; many modern built-in laptop microphones work well in a quiet room, while Bluetooth/array mics can pick up more echo and room noise. The Windows installer bundles the built HUD and installs [uv](https://docs.astral.sh/uv/getting-started/installation/) automatically if it is missing; [Node.js 22.22+ (24+ recommended)](https://nodejs.org) is only needed for source installs/HUD development. Python 3.11-3.13 is managed by `uv`. **Linux and macOS are coming soon** - see [Platform support](#platform-support) below.
 
 ```powershell
 git clone https://github.com/tonyb760/Igris.git
@@ -134,7 +134,7 @@ On first start Igris asks you to read three short sentences to learn your voice.
 | OS | **Windows 10/11** (v1 supported); **Linux and macOS are coming soon** - see [Platform support](#platform-support) |
 | Python | 3.11 - 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager; the Windows installer installs it automatically if missing |
-| [Node.js](https://nodejs.org) 24+ (npm 11.19+) | HUD frontend; needed for source installs and HUD development. The Windows installer bundles the built HUD and runs without Node.js |
+| [Node.js](https://nodejs.org) 22.22+ (24+ recommended), npm 11.19+ | HUD frontend; needed for source installs and HUD development. The Windows installer bundles the built HUD and runs without Node.js |
 | [Rust](https://rustup.rs) + MSVC Build Tools | Only for the native extension (`--group desktop-native`); drop it if you do not have Rust |
 | [Ollama](https://ollama.com/download) | Optional local brain and fallback/vision model; the installer can download Ollama + `qwen3.5:2b` for you |
 | Microphone | For voice (the HUD also accepts typed messages). A **wired headset or USB microphone is recommended**; good built-in laptop mics work well in a quiet room, while Bluetooth mics may add echo/noise |
@@ -166,7 +166,7 @@ Drop `--group desktop-native` if Rust/MSVC Build Tools are not installed - every
 
 ### Windows installer details
 
-- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 24+ is available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
+- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 22.22+ and npm 11.19+ are available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
 - `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Its **Voices** page selects voice packs (English recommended is ticked; optional French, Spanish, Italian, German, Hindi and extra English packs can be enabled later in Settings > Voice). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.4`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
 - Uninstall with Windows Apps or `scripts\install\Uninstall-Igris.ps1`; it keeps `~/.igris` and `Documents\Knowledge Base` unless you pass `-PurgeData`.
 - Setup progress/errors are logged to `~/.igris/install.log` (and `install-uv.err.log` beside it).
@@ -209,7 +209,7 @@ Then open **http://localhost:5173/igris**.
 | Local Ollama replies are empty or connection refused | Make sure Ollama is running (`ollama serve` or the Ollama tray app), pull the model (`ollama pull qwen3.5:2b`), and check `IGRIS_PROVIDER=ollama` + `IGRIS_BRAIN_MODEL`. Logs: `~/.igris/desktop.log` and `~/.igris/desktop-services.log`. |
 | Installer could not download Ollama or the model | Finish the install, then install Ollama from https://ollama.com/download and run `ollama pull qwen3.5:2b`; or re-run `Install-Igris.ps1 -ConfigureBrainOnly -Provider ollama`. |
 | Settings > AI Models shows no models for a provider | The provider's model-list endpoint may be rate-limited or incompatible with your key; type the model ID manually under **Use a custom model ID** and click **Use model**. Keys and the active model are saved in `~/.igris/cloud-keys.env`. |
-| `IgrisSetup.exe` fails or Igris won't launch after install | Check `~/.igris/install.log` (and `install-uv.err.log` beside it) for the setup step that failed; the installer needs `uv` and Node.js 22+ on `PATH` and writes `.venv` into `%LOCALAPPDATA%\Programs\Igris`. |
+| `IgrisSetup.exe` fails or Igris won't launch after install | Check `~/.igris/install.log` (and `install-uv.err.log` beside it) for the setup step that failed; the installer needs internet access, installs `uv` automatically if missing, bundles the HUD (Node.js is only needed if rebuilding the HUD from source), and writes `.venv` into `%LOCALAPPDATA%\Programs\Igris`. |
 | Some voices are missing from the Voice list | Enable their **Voice packs** in **Settings > Voice** (for example French, Spanish, Italian, German, Hindi or English extra). Kokoro local voices download their small voice files when a pack is enabled; Edge voices stream online. |
 | Desktop mic mishears words | In **Settings > Voice**, set **Desktop speech recognition** to **Accurate (small model, slower)**; the fast default is `base.en` (about 4x faster). You can also set `IGRIS_DESKTOP_STT=small` and add comma-separated `IGRIS_STT_HOTWORDS` before launching Igris. |
 | Non-English replies or desktop voice sound wrong | Pick the matching voice and **Language you speak** (selecting a voice also switches the language automatically). On the desktop app the first non-English command downloads the multilingual Whisper `base` model; choose **Accurate** for `small`. Edge voices need internet; Kokoro local voices work offline after their first download. |
@@ -295,14 +295,16 @@ Use `IGRIS_BRAIN_MODEL=<model-id>` to override any provider's default model. If 
 
 Choose the voice engine and voice in **Settings → Voice**, then use **Preview voice** to audition it before speaking. Picking a Kokoro voice automatically switches the engine to **Kokoro (local)**; picking an Edge voice switches to **Igris (Edge neural)**. Picking any voice also switches **Language you speak** to that voice's language, and **Preview voice** speaks a sample in the selected voice's own language.
 
-Voices are grouped into **voice packs**. The installer ticks **English - recommended** by default (the highest-rated English voices) and includes optional French, Spanish, Italian, German, Hindi and extra English packs; tick any you want during setup. Later, open **Settings → Voice → Voice packs** to enable more packs: local Kokoro voice files download when enabled (the Kokoro model loads on first use), while Edge neural voices stream from the internet with nothing to install. The enabled packs, engine, voice, speed and language are saved in `~/.igris/voice.json` and shared with the desktop app.
+Voices are grouped into **voice packs**. The installer ticks **English - recommended** by default (the highest-rated English voices) and includes optional French, Spanish, Italian, German, Hindi and extra English packs; tick any you want during setup. Later, open **Settings → Voice → Voice packs** to enable more packs: local Kokoro voice files download when enabled and the model pre-warms in the background when a Kokoro voice is selected, while Edge neural voices stream from the internet with nothing to install. The enabled packs, engine, voice, speed and language are saved in `~/.igris/voice.json` and shared with the desktop app.
 
 | Engine | Network | Voice list |
 |---|---|---|
 | **Igris** (default) | Edge neural voices need internet; adds a metallic Aurora effect | 21 presets across English, French, Spanish, Italian and German |
-| **Kokoro** | Local/offline (`kokoro` package; first sentence may take a few seconds on CPU) | 21 presets across English, French, Spanish, Italian and Hindi |
+| **Kokoro** | Local/offline (`kokoro` package; pre-warmed in the background when selected, first use may still take a few seconds on CPU) | 21 presets across English, French, Spanish, Italian and Hindi |
 | **Instant** | Browser/Edge Web Speech voices | Voices installed in Windows/Edge (US, UK, India English) |
 | **Private voice** | Offline Windows SAPI (desktop tray toggle) | Installed Windows SAPI voices |
+
+The Igris voice effect uses optional `scipy` when it is installed and falls back to pure numpy otherwise.
 
 ### Igris — Edge neural voices
 

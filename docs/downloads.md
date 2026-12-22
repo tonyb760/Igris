@@ -19,7 +19,7 @@ Download **`IgrisSetup.exe`** from the [latest GitHub Release](https://github.co
 | Signing | **Unsigned** — Windows SmartScreen may warn ("Windows protected your PC" → **More info** → **Run anyway**) |
 | Integrity | Compare your download with the SHA-256 published in the release notes |
 
-The installer checks for `uv`, creates the app's Python environment, builds the HUD, lets you choose AI brains (local Ollama and/or direct providers), creates shortcuts, and launches Igris. See [Installation](getting-started/installation.md) for requirements and details, and the [README](https://github.com/tonyb760/Igris#readme) for setup and troubleshooting.
+The installer checks for `uv` (installing it if missing), creates the app's Python environment, uses the bundled HUD build, lets you choose voice packs on the **Voices** page (**English - recommended** is ticked by default; optional extra English, French, Spanish, Italian, German and Hindi packs, with more available later in **Settings → Voice**) and AI brains (local Ollama and/or direct providers), creates shortcuts, and launches Igris. See [Installation](getting-started/installation.md) for requirements and details, and the [README](https://github.com/tonyb760/Igris#readme) for setup, voices and troubleshooting.
 
 !!! warning "Unsigned installer"
     IgrisSetup.exe is not code-signed yet. Only download it from the [official Igris Releases page](https://github.com/tonyb760/Igris/releases) and verify the SHA-256 shown in the release notes before running it.

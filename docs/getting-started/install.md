@@ -11,7 +11,7 @@ Igris v1 supports **Windows 10/11 x64**. Choose the guide that fits your setup:
 
 ## Windows quickest path
 
-Download **`IgrisSetup.exe`** from [GitHub Releases](https://github.com/tonyb760/Igris/releases/latest) and run it. The installer is currently **unsigned** (SmartScreen may warn); verify the SHA-256 in the release notes. It requires `uv` and Node.js 22+ on the machine and installs under `%LOCALAPPDATA%\Programs\Igris`.
+Download **`IgrisSetup.exe`** from [GitHub Releases](https://github.com/tonyb760/Igris/releases/latest) and run it. The installer is currently **unsigned** (SmartScreen may warn); verify the SHA-256 in the release notes. It needs internet access, installs `uv` automatically if missing, bundles the built HUD (Node.js 22.22+ is only needed for source installs), lets you choose voice packs on the **Voices** page (**English - recommended** is ticked by default), and installs under `%LOCALAPPDATA%\Programs\Igris`.
 
 For requirements, source install, data locations, and uninstall instructions, see [Installation](installation.md) and the [README](https://github.com/tonyb760/Igris#readme).
 

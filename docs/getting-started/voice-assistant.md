@@ -21,7 +21,7 @@ This guide provides the official, self-contained setup path for running Igris's 
 | OS | Windows 10/11 | Supported v1 platform (Linux and macOS are coming soon) |
 | Python | 3.11 – 3.13 | Python 3.14 is unsupported (`requires-python = ">=3.11,<3.14"`) |
 | `uv` | Latest | Python package and virtual-environment manager |
-| Node.js | 22+ | Required for the HUD frontend (and optional OmniRoute) |
+| Node.js | 22.22+ (24+ recommended), npm 11.19+ | Required for the HUD frontend (and optional OmniRoute); the Windows installer bundles the HUD and does not require Node.js |
 | Ollama | Latest (optional if using cloud) | Local fallback model and local screen-reading vision model |
 | Rust toolchain | Stable (optional) | Required only when adding `--group desktop-native` |
 
@@ -139,6 +139,8 @@ curl -fsS http://127.0.0.1:8000/health
   ```
 
   Then open `http://localhost:5173/igris`.
+
+Voice packs (**English - recommended** ticked by default; extra English, French, Spanish, Italian, German and Hindi optional), **Language you speak**, and **Desktop speech recognition** accuracy are configured in **Settings → Voice** or during the Windows installer's **Voices** page; see the [README Voices section](https://github.com/tonyb760/Igris#voices).
 
 ---
 
