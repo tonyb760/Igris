@@ -229,24 +229,51 @@ def set_enabled_packs(packs: list[str]) -> list[str]:
     return selected
 
 
+def _comb_fallback(x: np.ndarray, delay: int) -> np.ndarray:
+    """y[n] = x[n] + 0.5*y[n-delay], vectorized per delay-sized block."""
+    y = x.astype(np.float32, copy=True)
+    if delay <= 0 or len(x) <= delay:
+        return y
+    for start in range(delay, len(x), delay):
+        end = min(start + delay, len(x))
+        width = end - start
+        y[start:end] = x[start:end] + 0.5 * y[start - delay : start - delay + width]
+    return y
+
+
+def _lowpass_fallback(x: np.ndarray, sr: int, cutoff: float = 260.0) -> np.ndarray:
+    """Windowed-sinc FIR low-pass used when scipy is unavailable."""
+    taps = max(3, int(round(sr / cutoff)) | 1)
+    n = np.arange(taps, dtype=np.float32) - (taps - 1) / 2
+    fc = min(0.49, cutoff / float(sr))
+    kernel = 2 * fc * np.sinc(2 * fc * n) * np.hanning(taps)
+    total = float(kernel.sum()) or 1.0
+    return np.convolve(x, kernel / total, mode="same").astype(np.float32)
+
+
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
-    from scipy.signal import butter, lfilter
-
     k = float(os.environ.get("IGRIS_FX", "1")) if amount is None else amount
     x = audio.mean(axis=1) if audio.ndim > 1 else audio
     x = x.astype(np.float32)
     if k <= 0:
         return x
     d = int(sr * 0.0085)  # ~118 Hz comb = hollow metal-mask ring
-    a = np.zeros(d + 1)
-    a[0], a[d] = 1.0, -0.5
-    comb = lfilter([1.0], a, x)
+    try:
+        from scipy.signal import butter, lfilter
+    except Exception:
+        # scipy is optional (ships with the Kokoro extras, not core deps).
+        comb = _comb_fallback(x, d)
+        low = _lowpass_fallback(x, sr)
+    else:
+        a = np.zeros(d + 1)
+        a[0], a[d] = 1.0, -0.5
+        comb = lfilter([1.0], a, x)
+        b, a2 = butter(2, 260 / (sr / 2))
+        low = lfilter(b, a2, x)
     late = np.concatenate([np.zeros(int(sr * 0.021), np.float32), x])[
         : len(x)
     ]  # layered "many voices"
-    b, a2 = butter(2, 260 / (sr / 2))
-    low = lfilter(b, a2, x)
     t = np.arange(len(x)) / sr
     ring = x * np.sin(2 * np.pi * 46 * t)
     y = x + k * (0.32 * comb + 0.28 * late + 0.55 * low + 0.12 * ring)
@@ -263,8 +290,12 @@ def warm() -> None:
 
     def load() -> None:
         import edge_tts  # noqa: F401
-        import scipy.signal  # noqa: F401
         import soundfile  # noqa: F401
+
+        try:
+            import scipy.signal  # noqa: F401
+        except Exception:
+            pass  # optional: fx() falls back to pure numpy
 
     threading.Thread(target=load, name="igris-voice-warm", daemon=True).start()
 

@@ -94,3 +94,18 @@ def test_igris_speak_default_and_rejects_unknown_voice(monkeypatch, client):
         headers=H,
     )
     assert r.status_code == 400 and seen == [None]
+
+def test_igris_voice_fx_falls_back_without_scipy(monkeypatch):
+    """Voice FX must work when optional scipy is not installed (CI/core installs)."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "scipy", None)
+    monkeypatch.setitem(sys.modules, "scipy.signal", None)
+    audio = np.sin(np.linspace(0, 200, 4096)).astype(np.float32)
+
+    out = igris_voice.fx(audio, 24000, amount=1.0)
+
+    assert out.shape == audio.shape
+    assert out.dtype == np.float32
+    assert np.isfinite(out).all()
+    assert float(np.max(np.abs(out))) <= 0.95
