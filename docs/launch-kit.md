@@ -249,7 +249,7 @@ Record with OBS Studio or Xbox Game Bar; cut with CapCut or DaVinci Resolve. Kee
 
 ## Shareable one-liners / README blurb
 
-> **Igris** — Talk to your PC. It answers. It remembers. It gets things done. A free, open-source, local-first AI voice assistant for Windows 10/11 with an offline "Igris" wake word, local Whisper speech-to-text, 42 voices in 6 languages, Ollama or bring-your-own cloud models, and Talon mode PC control behind permission and confirmation gates.
+> **Igris is your open-source AI assistant for Windows.** Control your desktop, automate routines and review code changes by voice. Choose Ollama on your PC or connect a cloud provider.
 
 > **Igris v1.0.4** — Windows 10/11 · Apache-2.0 · `IgrisSetup.exe` (unsigned; verify SHA-256 in release notes) · Linux & macOS coming soon.
 

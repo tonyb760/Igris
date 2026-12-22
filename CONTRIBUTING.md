@@ -1,146 +1,56 @@
 # Contributing to Igris
 
-Thank you for your interest in contributing to Igris! This guide covers everything you need to know — from why to contribute, to how to submit your first pull request.
+Help someone get their first spoken reply on Windows, improve the desktop interface or work on the Python and Rust components. You can help with documentation without installing a model.
 
----
+[Good first issues](https://github.com/tonyb760/Igris/contribute) · [All issues](https://github.com/tonyb760/Igris/issues) · [Ask a question](https://github.com/tonyb760/Igris/discussions)
 
-## Why Contribute?
+## Pick a contribution
 
-Contributing to Igris isn't just about code — it's about building the future of on-device AI together. Here's what you get:
+| If you want to… | Start here | Include in your pull request |
+| --- | --- | --- |
+| Improve setup instructions | [Windows guide](docs/windows-guide.md) | The step that caused confusion and a preview of your fix |
+| Test the assistant | [Quick start](README.md#quick-start) | Windows version, Igris release, model, expected and actual behavior |
+| Change the desktop interface | [Frontend](frontend/) | A screenshot with sample data, keyboard checks and frontend test results |
+| Fix a Python bug | [Application](src/igris/) and [tests](tests/) | A regression test and the command you used to run it |
+| Work on native code | [Rust crates](rust/) | Build and test results on your platform |
 
-### Paper Acknowledgment
+For small fixes, open a pull request directly. To claim an issue, comment with your plan and wait for a maintainer to confirm. If you need to step away, let others know. Discuss changes to permissions, new dependencies, major features and breaking changes before starting work.
 
-All contributors with merged pull requests will be acknowledged as contributors on the Igris paper release.
+## Report a problem
 
-### Path to Maintainership
+Search [existing issues](https://github.com/tonyb760/Igris/issues) first. Include the smallest steps that reproduce the problem, whether you used the installer or source, and whether your model runs locally or in the cloud. Use sample documents and redact usernames, paths and account details. Never attach keys, voice profiles, private transcripts or your entire `~/.igris` folder.
 
-Consistent contributors can grow into project maintainers:
+For vulnerabilities, use the [private reporting process](SECURITY.md).
 
-- **Contributor** — anyone with a merged PR
-- **Reviewer** — invited after 3+ merged PRs in a domain area, can review PRs
-- **Maintainer** — reviewers who demonstrate sustained engagement and good judgment
+## Set up a development checkout
 
-### Recognition
+Fork Igris and clone your fork. From the repository root, create a branch for one change. For documentation edits, preview the Markdown and check each changed link. No Python or Node setup is needed for that.
 
-Contributors are recognized in release notes and on our GitHub repository.
+For Python, use [uv](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.11–3.13. The [Windows CI workflow](.github/workflows/ci.yml) uses Python 3.12 and Node.js 24.
 
----
-
-## Ways to Contribute
-
-### Good First Contributions
-
-These are great starting points for new contributors:
-
-- Documentation improvements and typo fixes
-- Bug reports with reproducible steps
-- New eval datasets and scorers
-- Test coverage improvements
-
-Look for issues labeled [`good first issue`](https://github.com/tonyb760/Igris/labels/good%20first%20issue).
-
-### Ideal Contributions
-
-- Bug fixes with tests
-- Performance improvements
-- New tools, engines, or agents following the [registry pattern](docs/development/contributing.md#registry-pattern)
-- New channel integrations (Telegram, Discord, Slack, etc.)
-
-### Harder to Review
-
-These require more context and review time. **Please open an issue for discussion before starting a PR:**
-
-- New primitives or major extensions to existing ones
-- Large refactors
-- Changes to core abstractions (`BaseAgent`, `InferenceEngine`, etc.)
-
-### May Not Be Accepted
-
-To avoid wasted effort, note that PRs in these categories are unlikely to be merged:
-
-- Changes that break backwards compatibility in the public API
-- Changes that add significant new dependencies without justification
-- Changes that add friction to the user experience
-
----
-
-## Getting Started
-
-### Prerequisites
-
-| Requirement | Version | Notes |
-|---|---|---|
-| Python | 3.11 - 3.13 | Required |
-| [uv](https://docs.astral.sh/uv/) | Latest | Package manager |
-| Node.js | 22+ | Only needed for ClaudeCodeAgent and WhatsApp channel |
-
-### Setup
-
-```bash
-git clone https://github.com/tonyb760/Igris.git
-cd Igris
-uv sync --extra dev
-```
-
-### Pre-commit Hooks
-
-We use [pre-commit](https://pre-commit.com/) to run linting and formatting checks before each commit:
-
-```bash
+```powershell
+git switch -c fix/my-change
+uv sync --extra dev --extra server
 uv run pre-commit install
+uv run ruff check src/ tests/
+uv run pytest tests/hardware/test_hardware_profiles.py -q
 ```
 
-This installs Git hooks that automatically run [Ruff](https://docs.astral.sh/ruff/) on every commit. If the hooks fail, fix the issues and commit again.
+The last command is an example. Run the tests for the area you changed. For the desktop interface, use Node.js 24 and npm from the [requirements](docs/windows-guide.md#requirements).
 
-For detailed development setup, code conventions, and project structure, see the [Development Guide](docs/development/contributing.md).
+```powershell
+cd frontend
+npm ci
+npm test
+npm run build
+cd ..
+```
 
----
+See the [development guide](docs/development/contributing.md) for framework conventions and the [Windows workflow](.github/workflows/ci.yml) for native builds and the complete CI test selection.
 
-## Claiming Issues
+## Open a pull request
 
-1. Browse the [open issues](https://github.com/tonyb760/Igris/issues) for something that interests you
-2. Check if a [GitHub issue](https://github.com/tonyb760/Igris/issues) already exists for it - if not, [open one](https://github.com/tonyb760/Igris/issues/new/choose) describing what you'd like to work on
-3. Comment on the issue that you would like to work on it and wait for a maintainer to confirm
-4. Fork the repository, create a branch, and start working
-
-If you've claimed an issue but can't finish it, please leave a comment so someone else can pick it up.
-
----
-
-## Proposing Changes
-
-### Trivial Changes
-
-For small fixes (typos, doc improvements, simple bug fixes), go ahead and open a PR directly.
-
-### Non-trivial Changes
-
-For larger changes — new features, refactors, new dependencies — **open an issue first** to discuss the approach. This saves everyone time by catching design issues early.
-
-Use the appropriate [issue template](https://github.com/tonyb760/Igris/issues/new/choose):
-- **Bug Report** - for bugs with reproduction steps
-- **Feature Request** - for new functionality
-
----
-
-## Pull Request Process
-
-### Before Submitting
-
-1. Run the full test suite:
-   ```bash
-   uv run pytest tests/ -v
-   ```
-2. Run the linter:
-   ```bash
-   uv run ruff check src/ tests/
-   ```
-3. Run the formatter:
-   ```bash
-   uv run ruff format --check src/ tests/
-   ```
-4. Add tests for new functionality
-5. Follow the [registry pattern](docs/development/contributing.md#registry-pattern) for new components
+Link the issue, explain the user-visible change and list checks you ran. Flag anything you could not verify. For automation changes, describe how to cancel the action and how permission denial behaves. Keep unrelated formatting changes separate.
 
 ### Commit Messages
 
@@ -165,30 +75,6 @@ Keep the first line under 72 characters. Reference relevant issues (e.g., `fixes
 
 ---
 
-## Contribution Areas
+## Recognition and conduct
 
-Igris is built on five composable primitives. Here's where you can contribute:
-
-| Area | What to Build | Guide |
-|---|---|---|
-| **Intelligence** | Model catalog entries, routing strategies | [Dev Guide](docs/development/contributing.md) |
-| **Engines** | New inference backends (e.g., TensorRT, ONNX) | [Dev Guide](docs/development/contributing.md) |
-| **Agents** | New agent types, agent improvements | [Dev Guide](docs/development/contributing.md) |
-| **Tools** | New tools (browser, API clients, etc.) | [Dev Guide](docs/development/contributing.md) |
-| **Learning** | Router policies, reward functions, training | [Dev Guide](docs/development/contributing.md) |
-| **Evals** | New datasets, scorers, benchmark configs | [Dev Guide](docs/development/contributing.md) |
-| **Channels** | Chat platform integrations | [Dev Guide](docs/development/contributing.md) |
-| **Rust Port** | PyO3 bindings, crate parity with Python | See `rust/` directory |
-
----
-
-## Code of Conduct
-
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold this code.
-
----
-
-## Questions?
-
-- Open an [issue](https://github.com/tonyb760/Igris/issues) for questions and help
-- Check the [README](README.md) and the docs in this repository for guides and API reference
+GitHub lists [contributors](https://github.com/tonyb760/Igris/graphs/contributors) by commit history. We also recognize contributions in release notes. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
