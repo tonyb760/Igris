@@ -30,6 +30,14 @@ Windows 10/11 · Free & open source · Unsigned installer ([verify SHA-256](http
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/38b52d9a-6c5f-46f6-97c9-627f3376518b
+
+<sub>**Igris in 15 seconds** — a motion-graphics promo built from the real Igris logo and HUD (not a live screen recording). [MP4 source](assets/launch/igris-demo-short.mp4) · [poster](assets/launch/igris-demo-poster.jpg) · [launch kit](docs/launch-kit.md)</sub>
+
+---
+
 ## What you can say
 
 Wake it with **"Igris"**. Ask, and it answers out loud; give it a job, and it uses your PC and the tools you approved.

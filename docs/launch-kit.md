@@ -28,7 +28,7 @@ Check `CHANGELOG.md` and the [latest release notes](https://github.com/tonyb760/
 ## Before you post: launch checklist
 
 - [ ] **Upload the social preview** (must be done in the GitHub web UI; the API does not support it): repo **Settings → General → Social preview → Edit → Upload** [`assets/social-preview.png`](../assets/social-preview.png) (1280×640).
-- [ ] **Pin the repo** on your GitHub profile (Profile → Customize your pins → Igris).
+- [ ] **Pin the repo** on your GitHub profile: open `github.com/tonyb760` while logged in, click **Customize your pins** in the Pinned section, tick **Igris** and click **Save pins**. Pinning only highlights the repo at the top of your profile page for visitors (up to 6 repos); it does not change the repo, its stars or search ranking.
 - [ ] **Review the pre-rendered 15 s promo clip** [`assets/launch/igris-demo-short.mp4`](../assets/launch/igris-demo-short.mp4) (poster: [`assets/launch/igris-demo-poster.jpg`](../assets/launch/igris-demo-poster.jpg)). It is a motion-graphics promo built from the real Igris logo and HUD screenshot with synthesized ambient audio — **not** a live screen recording. Use it as the hero/social clip, and still record your own real screen footage (wake word, spoken answer, Talon mode, voice preview) for the storyboards below.
 - [ ] **Record real screen clips** for the 3 vertical shorts (15–25 s each). `assets/igris-demo.gif` and `assets/igris_demo_reel.webp` are legacy/upstream assets showing an old **OpenJarvis** UI — do **not** use them in launch posts. Use the Igris HUD/orb screenshots in `docs/screenshots/` for stills.
 - [ ] Exclude `.venv`, logs and `dist/` when sharing raw screen recordings.
@@ -46,6 +46,8 @@ A 15-second 1920×1080 / 30 fps H.264 + AAC promo clip is checked in for launch 
 | [`assets/launch/igris-demo-end.png`](../assets/launch/igris-demo-end.png) | 1920×1080 end card: "Your voice. Your PC. Your AI.", "Download IgrisSetup.exe" CTA, Apache-2.0 and unsigned-installer note |
 
 **Scene flow:** intro title (Igris logo, "Talk to your PC.", feature chips) → hero/HUD card with pulsing orb glow and slow push-in → end card with CTA. Aurora gradient, stars, drifting motes, synthesized ambient pad, chimes and transition whooshes.
+
+**Where it is used:** the **Demo** section near the top of [`README.md`](../README.md) plays the clip inline. GitHub only renders a video player for files uploaded as issue/PR attachments (not for relative `.mp4` paths), so the README uses the uploaded copy at `https://github.com/user-attachments/assets/38b52d9a-6c5f-46f6-97c9-627f3376518b` (uploaded with `gh issue create --attach`, 5,309,694 bytes). The MP4 in `assets/launch/` remains the source file; if you replace the clip, upload the new file the same way and swap the URL in the README.
 
 **What it is and isn't:**
 
