@@ -29,9 +29,30 @@ Check `CHANGELOG.md` and the [latest release notes](https://github.com/tonyb760/
 
 - [ ] **Upload the social preview** (must be done in the GitHub web UI; the API does not support it): repo **Settings → General → Social preview → Edit → Upload** [`assets/social-preview.png`](../assets/social-preview.png) (1280×640).
 - [ ] **Pin the repo** on your GitHub profile (Profile → Customize your pins → Igris).
-- [ ] **Record your own horizontal hero clip** (15–25 s). `assets/igris-demo.gif` and `assets/igris_demo_reel.webp` are legacy/upstream assets showing an old **OpenJarvis** UI — do **not** use them in launch posts. Use the Igris HUD/orb screenshots in `docs/screenshots/` for stills.
+- [ ] **Review the pre-rendered 15 s promo clip** [`assets/launch/igris-demo-short.mp4`](../assets/launch/igris-demo-short.mp4) (poster: [`assets/launch/igris-demo-poster.jpg`](../assets/launch/igris-demo-poster.jpg)). It is a motion-graphics promo built from the real Igris logo and HUD screenshot with synthesized ambient audio — **not** a live screen recording. Use it as the hero/social clip, and still record your own real screen footage (wake word, spoken answer, Talon mode, voice preview) for the storyboards below.
+- [ ] **Record real screen clips** for the 3 vertical shorts (15–25 s each). `assets/igris-demo.gif` and `assets/igris_demo_reel.webp` are legacy/upstream assets showing an old **OpenJarvis** UI — do **not** use them in launch posts. Use the Igris HUD/orb screenshots in `docs/screenshots/` for stills.
 - [ ] Exclude `.venv`, logs and `dist/` when sharing raw screen recordings.
 - [ ] Do not promise dates for Linux/macOS, Freefall, Parakeet or code signing.
+
+## Ready-made motion-graphics promo (v1.0.4)
+
+A 15-second 1920×1080 / 30 fps H.264 + AAC promo clip is checked in for launch posts, GitHub README embeds or as a B-roll opener:
+
+| File | Details |
+|---|---|
+| [`assets/launch/igris-demo-short.mp4`](../assets/launch/igris-demo-short.mp4) | 15.0 s · 5,309,694 bytes · SHA-256 `6ECFC0EA2069BB2D3F53932246B1CDC62708C8006426BAA79023D8269A4A6CCD` |
+| [`assets/launch/igris-demo-poster.jpg`](../assets/launch/igris-demo-poster.jpg) | 1920×1080 poster/thumbnail (frame at 6 s) · SHA-256 `3DFC28B0B425F02022085ADA47E94D5C21D14F891B9528D6F9E73B94258306FB` |
+| [`assets/launch/igris-demo-start.png`](../assets/launch/igris-demo-start.png) | 1920×1080 hero still: logo, tagline, feature chips, HUD screenshot card and 42 / 6 / 127.0.0.1 stats |
+| [`assets/launch/igris-demo-end.png`](../assets/launch/igris-demo-end.png) | 1920×1080 end card: "Your voice. Your PC. Your AI.", "Download IgrisSetup.exe" CTA, Apache-2.0 and unsigned-installer note |
+
+**Scene flow:** intro title (Igris logo, "Talk to your PC.", feature chips) → hero/HUD card with pulsing orb glow and slow push-in → end card with CTA. Aurora gradient, stars, drifting motes, synthesized ambient pad, chimes and transition whooshes.
+
+**What it is and isn't:**
+
+- It is **motion graphics** made from the real Igris logo (`assets/igris-logo.png`) and the real HUD screenshot (`docs/screenshots/hud-orb.png`); the audio is synthesized, not a narration or recorded voice.
+- It is **not** a live screen recording and shows no real voice interaction. For proof of wake word, spoken answers or Talon mode, record real clips using the storyboards below.
+- Every claim on screen is v1.0.4-accurate: 42 voices / 6 languages, offline wake word, Talon PC control, 127.0.0.1 server, Windows 10/11, unsigned installer with SHA-256 in the release notes.
+- Regenerate the start/end stills and the video after a release changes on-screen facts (voice count, installer name, platform support).
 
 ## Prompt for generating a hero/demo image
 

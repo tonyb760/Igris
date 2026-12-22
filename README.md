@@ -470,4 +470,4 @@ Igris is free and open source. If it saves you time:
 - ⭐ **[Star the repository](https://github.com/tonyb760/Igris)** so more Windows users can find it.
 - 🐛 **[Report a bug or request a feature](https://github.com/tonyb760/Igris/issues)**.
 - 💬 **Share your setup or ask questions** in **[Discussions](https://github.com/tonyb760/Igris/discussions)**.
-- 📣 **Tell someone about it** — the [launch kit](docs/launch-kit.md) has ready-to-post blurbs, demo storyboards and a 7-day sharing plan.
+- 📣 **Tell someone about it** — the [launch kit](docs/launch-kit.md) has ready-to-post blurbs, demo storyboards, a 7-day sharing plan and a 15-second motion-graphics promo clip ([`assets/launch/igris-demo-short.mp4`](assets/launch/igris-demo-short.mp4)).
