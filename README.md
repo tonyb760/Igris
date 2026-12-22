@@ -8,9 +8,13 @@
 
 Say “Igris” to get started. Run the AI on your PC with Ollama or connect your preferred cloud provider.
 
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)](#requirements) [![License](https://img.shields.io/badge/license-Apache%202.0-805AD5)](LICENSE) [![Voices](https://img.shields.io/badge/42%20voices-6%20languages-087F75)](#voices)
+
 **[Download for Windows 10/11](https://github.com/tonyb760/Igris/releases/latest)** · [Quick start](#quick-start) · [Windows guide](docs/windows-guide.md) · [Contribute](CONTRIBUTING.md)
 
 <sub>Free and open source · Apache 2.0 · Unsigned installer · <a href="#verify-the-download">Verify the download</a></sub>
+
+[Features](#everything-it-does) · [Screenshots](#screenshots) · [AI models](#ai-models) · [Voices](#voices) · [Privacy](#privacy-and-security) · [Architecture](#under-the-hood)
 
 </div>
 
@@ -18,11 +22,30 @@ Say “Igris” to get started. Run the AI on your PC with Ollama or connect you
 
 https://github.com/user-attachments/assets/38b52d9a-6c5f-46f6-97c9-627f3376518b
 
-*15-second animated preview of the Igris interface.* [Watch the MP4](assets/launch/igris-demo-short.mp4) · [Browse screenshots](docs/windows-guide.md#screenshots)
+*15-second animated preview of the Igris interface.* [Watch the MP4](assets/launch/igris-demo-short.mp4) · [Browse screenshots](#screenshots)
 
 ## Why Igris
 
-Start with a voice command and watch the result on your desktop. You can also type in the command center.
+Ask for your next task without leaving the window you’re working in. When you need more than a spoken answer, open the command center to inspect a source, edit a schedule or review a code change.
+
+The **Aurora orb** shows when Igris is listening, thinking or speaking. The desktop app recognizes the wake word and transcribes speech locally. You can also type, switch models during a session and decide which tools may act on your behalf.
+
+## Everything it does
+
+| Workflow | What you can do |
+| --- | --- |
+| **Mission Control** | Turn spoken requests into tasks, group them into projects and ask for a daily briefing. |
+| **Second Brain** | Search a local, read-only index of notes, PDFs, Word documents and spreadsheets in CSV format. Open the passages behind an answer. |
+| **Autopilot** | Schedule recurring briefings, watch a web page for changes or get notified when matching email arrives. |
+| **Teachable Routines** | Show Igris how to open your work apps and websites, save the sequence and replay it by name. |
+| **Deep Research** | Compare options using web sources and local notes. Save a cited report as PDF, DOCX, XLSX or Markdown. |
+| **Meeting Copilot** | Transcribe speech locally, display translated captions and turn action items into tasks. Get permission before recording others. |
+| **Parallel Sub-Agents** | Split a multi-part request across up to four background helpers and collect the results in one notification. |
+| **Connectors and MCP** | Connect Google Workspace, GitHub notifications, RSS feeds and MCP servers. Choose which tools can run. |
+| **Screen and desktop** | Ask a local vision model to explain the screen, control media and volume, launch apps or use [Talon](#talon-desktop-automation) to operate them. |
+| **Voice Coding Cockpit** | Ask for a fix, run project tests and [review the patch](#voice-coding-cockpit) before applying it. |
+
+## What you can say
 
 | What you can say | What happens |
 | --- | --- |
@@ -31,8 +54,189 @@ Start with a voice command and watch the result on your desktop. You can also ty
 | “Igris, brief me every morning at 7:30.” | Schedule a recurring briefing in Autopilot. |
 | “Igris, Talon mode. Open Calculator and add 12 and 30.” | Watch the pointer operate Calculator. Press **Esc twice** to stop desktop control. |
 | “Igris, fix subtract() in math_utils.py and run the tests.” | With a Git project connected, review the proposed changes and test results before choosing **Apply** or **Discard**. |
+| “Igris, teach a routine called Work Mode.” | Perform the steps, say “Save the routine,” then say “Run Work Mode” to replay them. |
+| “Igris, research Obsidian vs Notion and save a report.” | Follow the research job in the background and open the comparison with its sources. |
+| “Igris, what’s on my screen?” | Get a description using a local vision model when configured. |
 
-[More voice commands](docs/windows-guide.md#what-you-can-say) · [Meeting transcription, research and routines](docs/windows-guide.md#everything-it-does)
+## Screenshots
+
+![Aurora command center showing the orb, live captions and text input](docs/screenshots/hud-orb.png)
+
+## Command center
+
+Open the brain icon to switch panels. Press **M** for Missions, **K** for Knowledge, **D** for Code or **P** for Access.
+
+<details>
+<summary>Explore the floating orb, panel gallery and keyboard shortcuts</summary>
+
+<p align="center">
+  <img src="docs/screenshots/widget-orb.png" alt="Floating orb widget with hover pill: Say Igris" width="410">
+  &nbsp;
+  <img src="docs/screenshots/orb-states.png" alt="Orb states: Idle, Listening, Thinking, Speaking, Error" width="430">
+</p>
+<p align="center"><em>The always-on-top floating orb widget (hover pill: "Say 'Igris'") and its Aurora state animations.</em></p>
+
+The panels below use sample data.
+
+| **Missions** - tasks, goals and projects, by voice or HUD | **Knowledge** - local, read-only Second Brain search |
+| --- | --- |
+| ![Missions panel](docs/screenshots/hud-missions.png) | ![Knowledge panel](docs/screenshots/hud-knowledge.png) |
+| **Autopilot** - scheduled briefings, reminders, email and web-page watches | **Routines** - teach Igris a routine by voice, replay it later |
+| ![Autopilot panel](docs/screenshots/hud-autopilot.png) | ![Routines section](docs/screenshots/hud-routines.png) |
+| **Research** - background cited research and artifacts (PDF/DOCX/XLSX export) | **Code** - voice coding jobs with diff review, Apply / Discard |
+| ![Research panel](docs/screenshots/hud-research.png) | ![Code panel](docs/screenshots/hud-code.png) |
+| **Meeting** - meeting and lecture notes with live transcription and translation | **Connect** - Google Workspace, GitHub, RSS feeds and MCP servers |
+| ![Meeting panel](docs/screenshots/hud-meeting.png) | ![Connect panel](docs/screenshots/hud-connect.png) |
+| **Access** - custom wake word and family/guest voice profiles | **Permission Center** - per-tool Allow / Ask / Deny policy |
+| ![Access panel](docs/screenshots/hud-access.png) | ![Permissions panel](docs/screenshots/hud-permissions.png) |
+
+| Key | Panel |
+|---|---|
+| `M` | Missions (tasks, goals, projects) |
+| `K` | Knowledge (Second Brain status, search, preview) |
+| `A` | Autopilot (triggers, run now, briefing) |
+| `R` | Research (deep research jobs, artifacts, exports) |
+| `D` | Code (voice coding projects, jobs, diff review, apply/discard) |
+| `N` | Meeting (meeting & lecture notes, live transcript + translation) |
+| `C` | Connect (Google, GitHub, RSS / news feeds, MCP servers) |
+| `P` | Access (wake word, voice profiles, Permission Center) |
+| `I` | System & activity |
+| `T` | Conversation transcript |
+
+</details>
+
+## AI models
+
+Choose **Local Ollama** during setup to run a model on your PC without a cloud key. For a hosted model, add your key in **Settings → AI Models**. Select a provider to load its model list and switch without restarting Igris.
+
+![AI Models settings with the active provider and model picker](docs/screenshots/hud-models.png)
+
+These are the [Windows installer](scripts/install/Install-Igris.ps1) defaults. Your provider controls model availability, access and pricing.
+
+| Provider | Runs on | Default model | Configuration |
+| --- | --- | --- | --- |
+| **Ollama** | Local PC | `qwen3.5:2b` | No key required |
+| **OpenCode Go** | Cloud | `deepseek-v4.1-flash` | `OPENCODE_API_KEY` |
+| **Groq** | Cloud | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| **Mistral** | Cloud | `mistral-small-latest` | `MISTRAL_API_KEY` |
+| **xAI (Grok)** | Cloud | `grok-4.7` | `XAI_API_KEY` |
+| **Moonshot (Kimi)** | Cloud | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
+| **MiniMax** | Cloud | `MiniMax-M3` | `MINIMAX_API_KEY` |
+| **Atlas Cloud** | Cloud | `atlascloud/openai/gpt-5.4-mini` | `ATLASCLOUD_API_KEY` |
+| **Gemini** | Cloud | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| **OpenAI** | Cloud | `gpt-6-luna` | `OPENAI_API_KEY` |
+| **Claude** | Cloud | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| **GLM (Z.ai)** | Cloud | `glm-5.3-flash` | `ZAI_API_KEY` |
+| **DeepSeek** | Cloud | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+| **OpenRouter** | Cloud | `nvidia/nemotron-3.5-lightning:free` | `OPENROUTER_API_KEY` |
+| **NVIDIA** | Cloud | `nvidia/nemotron-3.5-lightning-30b-a3b` | `NVIDIA_API_KEY` |
+| **Custom OpenAI-compatible** | Your endpoint | Set `IGRIS_BRAIN_MODEL` | `IGRIS_API_KEY` + `IGRIS_API_BASE` |
+
+<details>
+<summary>Model overrides and local fallback</summary>
+
+Set `IGRIS_BRAIN_MODEL` to override a provider default. For a local fallback, install Ollama and download the fallback model first. The default is `qwen3.5:2b`. Configure `OMNIROUTE_LOCAL_FALLBACK` to select a different model. See the [provider settings](docs/windows-guide.md#ai-models) for provider IDs and custom endpoints.
+
+</details>
+
+## Voices
+
+Choose from **42 voice presets across six languages**. In **Settings → Voice**, select a pack and use **Preview voice** to hear a sample. Selecting a voice also changes the spoken language setting.
+
+| Voice engine | Languages | Connection |
+| --- | --- | --- |
+| Igris · 21 Edge neural voices | English, French, Spanish, Italian, German | Online, with the Aurora voice effect |
+| Kokoro · 21 local voices | English, French, Spanish, Italian, Hindi | Offline after downloading the voice files |
+| Windows SAPI | Installed system voices | Offline |
+| Instant | Browser and Edge voices | Depends on the selected voice |
+
+<details>
+<summary>Browse all 42 voice presets by language</summary>
+
+**Edge neural**
+
+| Language | Voices |
+|---|---|
+| English (US) | Christopher *(default, deep)*, Andrew, Brian, Guy, Roger, Eric, Ava, Emma |
+| English (UK) | Oliver, Hollie |
+| English (India) | Prabhat, Neerja |
+| French | Yves, Yvette |
+| Spanish | Álvaro, Elvira, Ximena |
+| Italian | Diego, Isabella |
+| German | Christoph, Tanja |
+
+**Kokoro**
+
+| Language | Voices |
+|---|---|
+| English (US) | Heart, Bella, Nicole, Sarah, Fenrir, Michael, Puck, Adam |
+| English (UK) | Emma, Isabella, George, Fable, Lewis |
+| Hindi | Alpha, Omega |
+| French | Siwis |
+| Spanish | Dora, Alex, Santa |
+| Italian | Sara, Nicola |
+
+</details>
+
+[Configure speech recognition, voice IDs and language packs](docs/windows-guide.md#voices)
+
+## Talon desktop automation
+
+> “Igris, Talon mode. Open Calculator and add 12 and 30.”
+
+Talon reads the active window through Windows UI Automation and moves the pointer to operate its controls. Watch the **TALON** indicator and the Aurora cursor as it works. The expected result in Calculator is **42**.
+
+![Talon mode indicator in the Igris desktop interface](docs/screenshots/hud-talon.png)
+
+**To stop**, press **Esc twice**, move the mouse between actions or say “Stop Talon.” Talon also turns off after five idle minutes. To disable desktop control, set `IGRIS_DISABLE_DESKTOP_CONTROL=1`.
+
+## Voice Coding Cockpit
+
+1. **Choose a project.** Open **Code** with **D** and add a trusted local Git repository.
+2. **Describe the change.** Igris works in a separate Git worktree, where it can edit files and run allowed tests and builds.
+3. **Review the diff.** Inspect the patch and test results. **Apply** brings the changes into your working tree without committing them. **Discard** removes the temporary worktree.
+
+![A coding job with a proposed change ready to review](docs/screenshots/hud-code.png)
+
+## Privacy and security
+
+| Control | How it works |
+| --- | --- |
+| Local processing | The desktop wake word, Whisper transcription, Voice ID, screen vision and document indexing run on your PC. |
+| Network access | Cloud models receive request context. Online voices, web searches and connected services can use the network even when Ollama is selected. |
+| Voice profiles | Add family members or guests in **Access**. Guest profiles have a smaller set of available actions. |
+| Permission Center | Set each tool to **Allow**, **Ask** or **Deny**. Review actions in the activity log. Sensitive operations such as sending email require confirmation. |
+| Project access | A Git worktree separates edits from your working files. Builds and tests still execute on your computer, so use trusted repositories. |
+
+Igris is a community fork and has no independent security certification. [Privacy details](docs/windows-guide.md#privacy-and-security) · [Report a vulnerability privately](SECURITY.md)
+
+## Under the hood
+
+The desktop app and command center share a local server at `127.0.0.1:8000`. Everyday requests such as changing the volume can run locally without calling a language model.
+
+```mermaid
+flowchart TD
+    A["Voice input"] --> B["Local speech recognition"]
+    B --> C["Igris server"]
+    D["Typed input"] --> C
+    C --> E["Model selection"]
+    E --> F["Local Ollama"]
+    E --> G["Cloud or custom endpoint"]
+    C --> H["Tool permissions"]
+    H --> I["Desktop and local tools"]
+    H --> J["Connected services"]
+```
+
+[Local API and storage](docs/windows-guide.md#command-center) · [CLI and framework](docs/windows-guide.md#under-the-hood)
+
+## Requirements
+
+| Component | What you need |
+| --- | --- |
+| Windows | Windows 10 or 11. The installer bundles the desktop interface and can install `uv`. |
+| Audio | A microphone for voice input. A wired headset can reduce echo. You can also type. |
+| Local AI | Allow space for Ollama and model files. The default `qwen3.5:2b` download is about 2 GB. RAM and GPU needs vary by model. |
+| Source builds | Python 3.11–3.13, `uv`, Node.js 22.22+ and npm 11.19+. The optional native extension also needs Rust and MSVC Build Tools. |
 
 ## Quick start
 
@@ -51,35 +255,6 @@ Get-FileHash .\IgrisSetup.exe -Algorithm SHA256
 Compare the full hash against the one published for that exact release. If it differs, stop. A matching hash checks the download, but it does not authenticate the publisher.
 
 Prefer to build it yourself? See the [source installation and requirements](docs/windows-guide.md#quick-start) or [troubleshooting guide](docs/windows-guide.md#troubleshooting).
-
-## AI models
-
-| | Local setup | Cloud setup |
-| --- | --- | --- |
-| Model | Ollama on your PC | A provider such as OpenAI, DeepSeek or Gemini |
-| Credentials | No cloud key needed | Provider credentials and usage terms apply |
-| Hardware | Your PC runs the model. Memory needs vary by model. | The provider runs the model. Speech recognition still runs locally. |
-| Connectivity | Local tasks work offline after downloads with a local voice | Model requests need a connection and send context to the provider |
-
-Switch in **Settings → AI Models**. Web searches, connected services and online voices can use the network with either setup.
-
-[All providers](docs/windows-guide.md#ai-models) · [Voice options](docs/windows-guide.md#voices) · [System requirements](docs/windows-guide.md#requirements)
-
-## Privacy and security
-
-The wake word, speech recognition, Voice ID and document indexing run locally. In **Access → Permission Center**, choose **Allow**, **Ask** or **Deny** for each tool. Talon can click and type in the active window. Press **Esc twice** or move the mouse to interrupt it.
-
-Coding jobs use a separate Git worktree so you can review the diff before applying changes. Use trusted projects when running builds or tests.
-
-Igris is a community fork and has no independent security certification. [Privacy details](docs/windows-guide.md#privacy-and-security) · [Report a vulnerability privately](SECURITY.md)
-
-## Screenshots
-
-| Floating voice assistant | Code review |
-| :---: | :---: |
-| <img src="docs/screenshots/widget-orb.png" alt="Aurora orb waiting for the Igris wake word" width="380"> | <img src="docs/screenshots/hud-code.png" alt="Code panel showing a proposed patch for review" width="380"> |
-
-[Full gallery](docs/windows-guide.md#screenshots) · [Keyboard shortcuts](docs/windows-guide.md#command-center)
 
 ## Roadmap
 
