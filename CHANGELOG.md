@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.5] - 2026-12-22
+
+### Fixed
+
+- Route local Knowledge Base summaries and checklist drafting to the correct background helpers.
+- Give helper responses enough room to complete concise answers and citations.
+- Respect Ask and Deny for background Knowledge Base searches. Ask uses the existing one-time conversational approval, scoped to the requested batch.
+
 ## [1.0.4] - 2026-12-22
 
 ### Added
