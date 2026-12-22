@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/igris-banner.png" alt="Igris: original Aurora guardian-knight emblem next to the word IGRIS" width="900">
+<img src="assets/igris-aurora.png" alt="Igris — Your voice. Your PC. Your AI." width="900">
 
 # Igris · Your open-source AI assistant for Windows
 
@@ -10,42 +10,50 @@ Say “Igris” to get started. Run the AI on your PC with Ollama or connect you
 
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)](#requirements) [![License](https://img.shields.io/badge/license-Apache%202.0-805AD5)](LICENSE) [![Voices](https://img.shields.io/badge/42%20voices-6%20languages-087F75)](#voices)
 
-**[Download for Windows 10/11](https://github.com/tonyb760/Igris/releases/latest)** · [Quick start](#quick-start) · [Windows guide](docs/windows-guide.md) · [Contribute](CONTRIBUTING.md)
+**[⬇️ Download for Windows 10/11](https://github.com/tonyb760/Igris/releases/latest)** · [🚀 Quick Start](#quick-start) · [📖 Documentation](docs/windows-guide.md) · [🤝 Contribute](CONTRIBUTING.md)
 
 <sub>Free and open source · Apache 2.0 · Unsigned installer · <a href="#verify-the-download">Verify the download</a></sub>
 
-[Features](#everything-it-does) · [Screenshots](#screenshots) · [AI models](#ai-models) · [Voices](#voices) · [Privacy](#privacy-and-security) · [Architecture](#under-the-hood)
+[⚡ Features](#everything-it-does) · [🖥️ Screenshots](#screenshots) · [🧠 AI Models](#ai-models) · [🎙️ Voices](#voices) · [🛡️ Privacy](#privacy-and-security) · [⚙️ Architecture](#under-the-hood)
 
 </div>
 
-## Demo
+<a name="demo"></a>
+
+## 🎬 See Igris in Action
 
 https://github.com/user-attachments/assets/38b52d9a-6c5f-46f6-97c9-627f3376518b
 
 *15-second animated preview of the Igris interface.* [Watch the MP4](assets/launch/igris-demo-short.mp4) · [Browse screenshots](#screenshots)
 
-## Why Igris
+<a name="why-igris"></a>
+
+## 💡 Why Igris?
 
 Ask for your next task without leaving the window you’re working in. When you need more than a spoken answer, open the command center to inspect a source, edit a schedule or review a code change.
 
 The **Aurora orb** shows when Igris is listening, thinking or speaking. The desktop app recognizes the wake word and transcribes speech locally. You can also type, switch models during a session and decide which tools may act on your behalf.
 
-## Everything it does
+<a name="everything-it-does"></a>
+
+## ⚡ Everything Igris Can Do
 
 | Workflow | What you can do |
 | --- | --- |
-| **Mission Control** | Turn spoken requests into tasks, group them into projects and ask for a daily briefing. |
-| **Second Brain** | Search a local, read-only index of notes, PDFs, Word documents and spreadsheets in CSV format. Open the passages behind an answer. |
-| **Autopilot** | Schedule recurring briefings, watch a web page for changes or get notified when matching email arrives. |
-| **Teachable Routines** | Show Igris how to open your work apps and websites, save the sequence and replay it by name. |
-| **Deep Research** | Compare options using web sources and local notes. Save a cited report as PDF, DOCX, XLSX or Markdown. |
-| **Meeting Copilot** | Transcribe speech locally, display translated captions and turn action items into tasks. Get permission before recording others. |
-| **Parallel Sub-Agents** | Split a multi-part request across up to four background helpers and collect the results in one notification. |
-| **Connectors and MCP** | Connect Google Workspace, GitHub notifications, RSS feeds and MCP servers. Choose which tools can run. |
-| **Screen and desktop** | Ask a local vision model to explain the screen, control media and volume, launch apps or use [Talon](#talon-desktop-automation) to operate them. |
-| **Voice Coding Cockpit** | Ask for a fix, run project tests and [review the patch](#voice-coding-cockpit) before applying it. |
+| 🎯 **Mission Control** | Turn spoken requests into tasks, group them into projects and ask for a daily briefing. |
+| 🧠 **Second Brain** | Search a local, read-only index of notes, PDFs, Word documents and spreadsheets in CSV format. Open the passages behind an answer. |
+| ⏰ **Autopilot** | Schedule recurring briefings, watch a web page for changes or get notified when matching email arrives. |
+| 🎭 **Teachable Routines** | Show Igris how to open your work apps and websites, save the sequence and replay it by name. |
+| 🔍 **Deep Research** | Compare options using web sources and local notes. Save a cited report as PDF, DOCX, XLSX or Markdown. |
+| 🎧 **Meeting Copilot** | Transcribe speech locally, display translated captions and turn action items into tasks. Get permission before recording others. |
+| 🧩 **Parallel Sub-Agents** | Split a multi-part request across up to four background helpers and collect the results in one notification. |
+| 🔌 **Connectors and MCP** | Connect Google Workspace, GitHub notifications, RSS feeds and MCP servers. Choose which tools can run. |
+| 🖱️ **Screen and desktop** | Ask a local vision model to explain the screen, control media and volume, launch apps or use [Talon](#talon-desktop-automation) to operate them. |
+| 💻 **Voice Coding Cockpit** | Ask for a fix, run project tests and [review the patch](#voice-coding-cockpit) before applying it. |
 
-## What you can say
+<a name="what-you-can-say"></a>
+
+## 💬 What You Can Say
 
 | What you can say | What happens |
 | --- | --- |
@@ -58,11 +66,15 @@ The **Aurora orb** shows when Igris is listening, thinking or speaking. The desk
 | “Igris, research Obsidian vs Notion and save a report.” | Follow the research job in the background and open the comparison with its sources. |
 | “Igris, what’s on my screen?” | Get a description using a local vision model when configured. |
 
-## Screenshots
+<a name="screenshots"></a>
+
+## 🖥️ Screenshots
 
 ![Aurora command center showing the orb, live captions and text input](docs/screenshots/hud-orb.png)
 
-## Command center
+<a name="command-center"></a>
+
+## 🌐 Command Center
 
 Open the brain icon to switch panels. Press **M** for Missions, **K** for Knowledge, **D** for Code or **P** for Access.
 
@@ -105,7 +117,9 @@ The panels below use sample data.
 
 </details>
 
-## AI models
+<a name="ai-models"></a>
+
+## 🧠 AI Models & Providers
 
 Choose **Local Ollama** during setup to run a model on your PC without a cloud key. For a hosted model, add your key in **Settings → AI Models**. Select a provider to load its model list and switch without restarting Igris.
 
@@ -115,22 +129,22 @@ These are the [Windows installer](scripts/install/Install-Igris.ps1) defaults. Y
 
 | Provider | Runs on | Default model | Configuration |
 | --- | --- | --- | --- |
-| **Ollama** | Local PC | `qwen3.5:2b` | No key required |
-| **OpenCode Go** | Cloud | `deepseek-v4.1-flash` | `OPENCODE_API_KEY` |
-| **Groq** | Cloud | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
-| **Mistral** | Cloud | `mistral-small-latest` | `MISTRAL_API_KEY` |
-| **xAI (Grok)** | Cloud | `grok-4.7` | `XAI_API_KEY` |
-| **Moonshot (Kimi)** | Cloud | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
-| **MiniMax** | Cloud | `MiniMax-M3` | `MINIMAX_API_KEY` |
-| **Atlas Cloud** | Cloud | `atlascloud/openai/gpt-5.4-mini` | `ATLASCLOUD_API_KEY` |
-| **Gemini** | Cloud | `gemini-3.8-flash` | `GEMINI_API_KEY` |
-| **OpenAI** | Cloud | `gpt-6-luna` | `OPENAI_API_KEY` |
-| **Claude** | Cloud | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
-| **GLM (Z.ai)** | Cloud | `glm-5.3-flash` | `ZAI_API_KEY` |
-| **DeepSeek** | Cloud | `deepseek-chat` | `DEEPSEEK_API_KEY` |
-| **OpenRouter** | Cloud | `nvidia/nemotron-3.5-lightning:free` | `OPENROUTER_API_KEY` |
-| **NVIDIA** | Cloud | `nvidia/nemotron-3.5-lightning-30b-a3b` | `NVIDIA_API_KEY` |
-| **Custom OpenAI-compatible** | Your endpoint | Set `IGRIS_BRAIN_MODEL` | `IGRIS_API_KEY` + `IGRIS_API_BASE` |
+| <img src="assets/providers/ollama.svg" width="22" height="22" alt="" align="absmiddle"> **Ollama** | Local PC | `qwen3.5:2b` | No key required |
+| <img src="assets/providers/opencode.svg" width="22" height="22" alt="" align="absmiddle"> **OpenCode Go** | Cloud | `deepseek-v4.1-flash` | `OPENCODE_API_KEY` |
+| <img src="assets/providers/groq.svg" width="22" height="22" alt="" align="absmiddle"> **Groq** | Cloud | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| <img src="assets/providers/mistral.svg" width="22" height="22" alt="" align="absmiddle"> **Mistral** | Cloud | `mistral-small-latest` | `MISTRAL_API_KEY` |
+| <img src="assets/providers/grok.svg" width="22" height="22" alt="" align="absmiddle"> **xAI (Grok)** | Cloud | `grok-4.7` | `XAI_API_KEY` |
+| <img src="assets/providers/kimi.svg" width="22" height="22" alt="" align="absmiddle"> **Moonshot (Kimi)** | Cloud | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
+| <img src="assets/providers/minimax.svg" width="22" height="22" alt="" align="absmiddle"> **MiniMax** | Cloud | `MiniMax-M3` | `MINIMAX_API_KEY` |
+| <img src="assets/providers/atlascloud.svg" width="22" height="22" alt="" align="absmiddle"> **Atlas Cloud** | Cloud | `atlascloud/openai/gpt-5.4-mini` | `ATLASCLOUD_API_KEY` |
+| <img src="assets/providers/gemini.svg" width="22" height="22" alt="" align="absmiddle"> **Gemini** | Cloud | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| <img src="assets/providers/openai.svg" width="22" height="22" alt="" align="absmiddle"> **OpenAI** | Cloud | `gpt-6-luna` | `OPENAI_API_KEY` |
+| <img src="assets/providers/claude.svg" width="22" height="22" alt="" align="absmiddle"> **Claude** | Cloud | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| <img src="assets/providers/zai.svg" width="22" height="22" alt="" align="absmiddle"> **GLM (Z.ai)** | Cloud | `glm-5.3-flash` | `ZAI_API_KEY` |
+| <img src="assets/providers/deepseek.svg" width="22" height="22" alt="" align="absmiddle"> **DeepSeek** | Cloud | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+| <img src="assets/providers/openrouter.svg" width="22" height="22" alt="" align="absmiddle"> **OpenRouter** | Cloud | `nvidia/nemotron-3.5-lightning:free` | `OPENROUTER_API_KEY` |
+| <img src="assets/providers/nvidia.svg" width="22" height="22" alt="" align="absmiddle"> **NVIDIA** | Cloud | `nvidia/nemotron-3.5-lightning-30b-a3b` | `NVIDIA_API_KEY` |
+| 🔌 **Custom OpenAI-compatible** | Your endpoint | Set `IGRIS_BRAIN_MODEL` | `IGRIS_API_KEY` + `IGRIS_API_BASE` |
 
 <details>
 <summary>Model overrides and local fallback</summary>
@@ -139,7 +153,9 @@ Set `IGRIS_BRAIN_MODEL` to override a provider default. For a local fallback, in
 
 </details>
 
-## Voices
+<a name="voices"></a>
+
+## 🎙️ Voices & Languages
 
 Choose from **42 voice presets across six languages**. In **Settings → Voice**, select a pack and use **Preview voice** to hear a sample. Selecting a voice also changes the spoken language setting.
 
@@ -180,7 +196,9 @@ Choose from **42 voice presets across six languages**. In **Settings → Voice**
 
 [Configure speech recognition, voice IDs and language packs](docs/windows-guide.md#voices)
 
-## Talon desktop automation
+<a name="talon-desktop-automation"></a>
+
+## 🖱️ Talon Desktop Automation
 
 > “Igris, Talon mode. Open Calculator and add 12 and 30.”
 
@@ -190,7 +208,9 @@ Talon reads the active window through Windows UI Automation and moves the pointe
 
 **To stop**, press **Esc twice**, move the mouse between actions or say “Stop Talon.” Talon also turns off after five idle minutes. To disable desktop control, set `IGRIS_DISABLE_DESKTOP_CONTROL=1`.
 
-## Voice Coding Cockpit
+<a name="voice-coding-cockpit"></a>
+
+## 💻 Voice Coding Cockpit
 
 1. **Choose a project.** Open **Code** with **D** and add a trusted local Git repository.
 2. **Describe the change.** Igris works in a separate Git worktree, where it can edit files and run allowed tests and builds.
@@ -198,7 +218,9 @@ Talon reads the active window through Windows UI Automation and moves the pointe
 
 ![A coding job with a proposed change ready to review](docs/screenshots/hud-code.png)
 
-## Privacy and security
+<a name="privacy-and-security"></a>
+
+## 🛡️ Privacy & Security
 
 | Control | How it works |
 | --- | --- |
@@ -210,7 +232,9 @@ Talon reads the active window through Windows UI Automation and moves the pointe
 
 Igris is a community fork and has no independent security certification. [Privacy details](docs/windows-guide.md#privacy-and-security) · [Report a vulnerability privately](SECURITY.md)
 
-## Under the hood
+<a name="under-the-hood"></a>
+
+## ⚙️ Under the Hood
 
 The desktop app and command center share a local server at `127.0.0.1:8000`. Everyday requests such as changing the volume can run locally without calling a language model.
 
@@ -229,7 +253,9 @@ flowchart TD
 
 [Local API and storage](docs/windows-guide.md#command-center) · [CLI and framework](docs/windows-guide.md#under-the-hood)
 
-## Requirements
+<a name="requirements"></a>
+
+## 📋 System Requirements
 
 | Component | What you need |
 | --- | --- |
@@ -238,7 +264,9 @@ flowchart TD
 | Local AI | Allow space for Ollama and model files. The default `qwen3.5:2b` download is about 2 GB. RAM and GPU needs vary by model. |
 | Source builds | Python 3.11–3.13, `uv`, Node.js 22.22+ and npm 11.19+. The optional native extension also needs Rust and MSVC Build Tools. |
 
-## Quick start
+<a name="quick-start"></a>
+
+## 🚀 Quick Start
 
 1. **Install on Windows 10 or 11.** Download `IgrisSetup.exe` from the [latest release](https://github.com/tonyb760/Igris/releases/latest), [verify it](#verify-the-download) and open the installer. The installer includes the desktop interface.
 2. **Choose a model and voice.** Select **Local Ollama** to download a model without a cloud API key, or enter your provider’s key. Choose a local voice if you want spoken replies offline.
@@ -256,24 +284,21 @@ Compare the full hash against the one published for that exact release. If it di
 
 Prefer to build it yourself? See the [source installation and requirements](docs/windows-guide.md#quick-start) or [troubleshooting guide](docs/windows-guide.md#troubleshooting).
 
-## Roadmap
+<a name="roadmap"></a>
+
+## 🗺️ Roadmap
 
 Windows 10 and 11 are supported today. Linux and macOS are planned. See [roadmap ideas](ROADMAP.md), [open work](https://github.com/tonyb760/Igris/issues) and [release notes](CHANGELOG.md).
 
-## Contributing
+<a name="contributing"></a>
+
+## 🤝 Contributing
 
 Try a [good first issue](https://github.com/tonyb760/Igris/contribute), follow the [contributor guide](CONTRIBUTING.md) or share your model and hardware setup in [Discussions](https://github.com/tonyb760/Igris/discussions). Thanks to [everyone who has contributed](https://github.com/tonyb760/Igris/graphs/contributors).
 
-**If Igris saves you time, star the repository** or [show someone how you use it](docs/launch-kit.md).
+<a name="code-signing-policy"></a>
 
-<details>
-<summary>Star history</summary>
-
-[![Igris stars over time](https://api.star-history.com/svg?repos=tonyb760/Igris&type=Date)](https://www.star-history.com/#tonyb760/Igris&Date)
-
-</details>
-
-## Code signing policy
+## 🔏 Code Signing Policy
 
 **Current status: Igris release installers are unsigned.** Signing is not enabled yet; published release notes include the installer SHA-256 and SmartScreen guidance.
 
@@ -284,7 +309,31 @@ When signing is enabled, we plan to use free code signing provided by [SignPath.
 - Privacy: See [Privacy and security](#privacy-and-security) and [Telemetry and analytics](docs/telemetry.md). Igris does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it; external usage analytics are disabled.
 - See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the planned signing policy, scope, and verification process.
 
-## Credits and license
+<a name="credits-and-license"></a>
+
+## 📜 Credits & License
 
 - 🙏 **[Credits](NOTICE)** — upstream projects, authors, voice models and bundled assets.
 - 📄 **[License](LICENSE)** — Apache License 2.0.
+- Provider logos from [Lobe Icons](https://github.com/lobehub/lobe-icons) under the [MIT license](assets/providers/LICENSE.txt). Brand marks belong to their respective owners.
+
+---
+
+<div align="center">
+
+## ⭐ Support Igris
+
+If Igris saves you time, star the repository or [show someone how you use it](docs/launch-kit.md).
+
+**[⭐ Star Igris](https://github.com/tonyb760/Igris)** · [🐛 Report a bug](https://github.com/tonyb760/Igris/issues/new/choose) · [💡 Suggest a feature](https://github.com/tonyb760/Igris/discussions) · [🤝 Contribute](CONTRIBUTING.md)
+
+*Built with Python, TypeScript and Rust.*
+
+</div>
+
+<details>
+<summary>⭐ Star History</summary>
+
+[![Igris stars over time](https://api.star-history.com/svg?repos=tonyb760/Igris&type=Date)](https://www.star-history.com/#tonyb760/Igris&Date)
+
+</details>
