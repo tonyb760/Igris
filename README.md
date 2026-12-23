@@ -28,6 +28,24 @@ Say “Igris” to get started. Run the AI on your PC with Ollama or connect you
 
 *Real Igris v1.0.4 interactions using fictional demo data: typed commands, local knowledge search, Windows desktop control, cited research and a reviewed code fix. The videos are silent.*
 
+## ✨ What's New in v1.0.6
+
+[Igris v1.0.6](https://github.com/tonyb760/Igris/releases/tag/v1.0.6) improves the speed and reliability of Native Talon desktop control.
+
+| Controlled Windows benchmark | v1.0.5 | v1.0.6 | Reduction |
+| --- | ---: | ---: | ---: |
+| Total workload completion time | 73.88 s | 58.39 s | **21%** |
+| Mean desktop observation | 211.46 ms | 89.06 ms | **58%** |
+| Mean click execution | 614.25 ms | 474.75 ms | **23%** |
+
+All 18 tasks and 90 actions in the controlled workload completed successfully. Performance varies with the application, workload and hardware.
+
+- **Reliable Unicode typing** — verified exact text entry in Notepad, WinForms, a browser textarea and File Explorer, including accented characters and emoji.
+- **Safer interruption** — physical double-Esc emergency stopping, mouse takeover during the animated cursor glide, and checks for foreground or target changes.
+- **Native Windows automation** — smoother observation and execution with existing Aurora animations, permission controls and no new mandatory desktop automation dependencies.
+
+[Release notes and verified installer](https://github.com/tonyb760/Igris/releases/tag/v1.0.6) · [Full changelog](CHANGELOG.md)
+
 <a name="why-igris"></a>
 
 ## 💡 Why Igris?
@@ -221,7 +239,7 @@ Talon reads the active window through Windows UI Automation and moves the pointe
 
 *Actual Igris v1.0.4 demonstration: Talon opened Calculator and completed 12 + 30 = 42.*
 
-**To stop**, press **Esc twice**, move the mouse between actions or say “Stop Talon.” Talon also turns off after five idle minutes. To disable desktop control, set `IGRIS_DISABLE_DESKTOP_CONTROL=1`.
+**To stop**, press **Esc twice**, move the mouse to take over (including during cursor movement) or say “Stop Talon.” Talon checks for cancellation during cursor movement and typing, and turns off after five idle minutes. To disable desktop control, set `IGRIS_DISABLE_DESKTOP_CONTROL=1`.
 
 <a name="voice-coding-cockpit"></a>
 
