@@ -37,6 +37,7 @@ def test_one_cached_read_keeps_page_items_first_and_names_video_players(monkeypa
         "Edge",
         kids=[
             _Node(btn, "Back"),  # browser toolbar
+            _Node(50032, "Confirm dialog"),
             _Node(
                 doc,
                 "Page",
@@ -87,6 +88,228 @@ def test_one_cached_read_keeps_page_items_first_and_names_video_players(monkeypa
         "Back",
     ]  # page items first, in order
     assert calls == [1]  # one call for the whole window
+    assert d._texts(win, browser=True) == ["A video"]
+    assert calls == [1]  # text came from the same fresh UIA read
+    assert d._texts(win, browser=False) == []
+    assert d._visible_dialogs(win) == {"Confirm dialog"}
+    assert calls == [1]
+
+
+def test_glide_uses_elapsed_time_and_finishes_at_exact_target(monkeypatch):
+    clock = [0.0]
+    points = []
+
+    def sleep(seconds):
+        # Simulate Windows rounding each sleep to a 16 ms scheduling interval.
+        clock[0] += max(seconds, 0.016)
+
+    def cursor_pos(point):
+        point[0], point[1] = 100, 100
+
+    monkeypatch.setattr(d.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(d.time, "sleep", sleep)
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(GetCursorPos=cursor_pos, SetCursorPos=lambda x, y: points.append((x, y))),
+    )
+    monkeypatch.setattr(d, "CURSOR", {})
+    d._glide(220, 100)
+    assert len(points) > 5  # still animated, rather than one immediate jump
+    assert any(y < 100 for _, y in points)  # the curved flight remains
+    assert points[-1] == (220, 100)
+    assert d.CURSOR == {"state": "flying", "x": 220, "y": 100}
+    assert 0.165 <= clock[0] < 0.20
+
+
+def test_visible_dialogs_fall_back_for_stale_or_partial_observations(monkeypatch):
+    win = NS(NativeWindowHandle=9)
+    monkeypatch.setattr(d, "_CACHE", {9: (0.0, [], [], {"Old"})})
+    monkeypatch.setattr(d.time, "monotonic", lambda: 3.0)
+    monkeypatch.setattr(d, "_dialogs", lambda w: {"Live dialog"})
+    assert d._visible_dialogs(win) == {"Live dialog"}
+    d._CACHE[9] = (3.0, [], [], None)
+    assert d._visible_dialogs(win) == {"Live dialog"}
+
+
+@pytest.mark.parametrize("interruption", ["esc", "mouse", "focus"])
+def test_active_cursor_flight_stops_before_mouse_input(monkeypatch, interruption):
+    from igris.server import pilot_mode as p
+
+    clock = [0.0]
+    pointer = [100, 100]
+    foreground = [1]
+    injected = []
+    stop = p._Stop()
+
+    def cursor_pos(point):
+        point[0], point[1] = pointer
+
+    def move(x, y):
+        pointer[:] = x, y
+
+    def sleep(seconds):
+        clock[0] += max(seconds, 0.016)
+        if interruption == "esc":
+            stop.why = "You pressed Esc twice, so I stopped."
+        elif interruption == "mouse":
+            pointer[0] += 100
+        else:
+            foreground[0] = 2
+
+    monkeypatch.setattr(d, "GLIDE", True)
+    monkeypatch.setattr(d.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(d.time, "sleep", sleep)
+    monkeypatch.setattr(p, "_cursor_pos", lambda: tuple(pointer))
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(
+            GetCursorPos=cursor_pos,
+            SetCursorPos=move,
+            GetForegroundWindow=lambda: foreground[0],
+            mouse_event=lambda *a: injected.append(a),
+        ),
+    )
+    token = p._INPUT_STOP.set(stop)
+    try:
+        result = d.click_at(240, 100, hwnd=1)
+    finally:
+        p._INPUT_STOP.reset(token)
+    assert result == stop.why and result
+    assert injected == []
+    assert clock[0] < 0.05
+
+
+def test_changed_target_prevents_button_down(monkeypatch):
+    pointer = [0, 0]
+    sent = []
+
+    def get_pos(point):
+        point[0], point[1] = pointer
+
+    def set_pos(x, y):
+        pointer[:] = x, y
+
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(
+            GetCursorPos=get_pos,
+            SetCursorPos=set_pos,
+            GetForegroundWindow=lambda: 1,
+            mouse_event=lambda *a: sent.append(a),
+        ),
+    )
+    assert "target changed" in d.click_at(55, 65, hwnd=1, validate=lambda: False)
+    assert sent == []
+
+
+def test_keys_do_not_fall_back_to_an_unrelated_window(monkeypatch):
+    monkeypatch.setattr(d, "_window", lambda app: None)
+    sent = []
+    monkeypatch.setattr(d, "press", lambda *args: sent.append(args))
+    assert "target window is gone" in d.execute(
+        "keys", {"app": "Closed synthetic app", "keys": "enter"}
+    )
+    assert sent == []
+
+
+def test_target_revalidation_rejects_moved_or_replaced_element(monkeypatch):
+    import uiautomation as auto
+
+    expected = d._El("Apply", "Button", 100, 80, False)
+    ctrl = NS(
+        ControlTypeName="ButtonControl",
+        Name="Apply",
+        BoundingRectangle=NS(left=80, top=60, right=120, bottom=100),
+        GetParentControl=lambda: None,
+    )
+    monkeypatch.setattr(auto, "ControlFromPoint", lambda x, y: ctrl)
+    assert d._target_at(expected)
+    ctrl.Name = "Delete"
+    assert not d._target_at(expected)
+    ctrl.Name = "Apply"
+    ctrl.BoundingRectangle.left += 100
+    ctrl.BoundingRectangle.right += 100
+    assert not d._target_at(expected)
+
+
+def test_cancelled_typing_does_not_inject_next_character(monkeypatch):
+    from igris.server import pilot_mode as p
+
+    stop = p._Stop()
+    events = []
+
+    def send(count, buf, size):
+        events.append(count)
+        return count
+
+    def sleep(seconds):
+        stop.why = "You pressed Esc twice, so I stopped."
+
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", sleep)
+    monkeypatch.setattr(p, "_cursor_pos", lambda: (20, 30))
+    monkeypatch.setattr(d, "_user32", NS(GetForegroundWindow=lambda: 1, SendInput=send))
+    token = p._INPUT_STOP.set(stop)
+    try:
+        assert d.type_text("abc", 1, (20, 30)) == stop.why
+    finally:
+        p._INPUT_STOP.reset(token)
+    assert events == [2]  # first Unicode key-down/up pair, nothing else
+
+
+def test_unicode_input_pairs_and_incomplete_delivery(monkeypatch):
+    events = []
+
+    def send(count, inputs, size):
+        events.extend((entry.u.ki.wScan, entry.u.ki.dwFlags) for entry in inputs)
+        return count
+
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", lambda _: None)
+    monkeypatch.setattr(d, "_user32", NS(GetForegroundWindow=lambda: 1, SendInput=send))
+    assert d.type_text("A😀", 1, (20, 30)) is None
+    assert events == [
+        (65, 4),
+        (65, 6),
+        (0xD83D, 4),
+        (0xD83D, 6),
+        (0xDE00, 4),
+        (0xDE00, 6),
+    ]
+    monkeypatch.setattr(d._user32, "SendInput", lambda *args: 0)
+    assert "did not accept" in d.type_text("A", 1, (20, 30))
+
+
+def test_typing_refuses_changed_focus_and_releases_partial_pair(monkeypatch):
+    from igris.server import pilot_mode as p
+
+    events = []
+    stop = p._Stop()
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", lambda _: None)
+    monkeypatch.setattr(p, "_cursor_pos", lambda: (20, 30))
+
+    def send(count, inputs, size):
+        events.append(count)
+        return 1
+
+    monkeypatch.setattr(d, "_user32", NS(GetForegroundWindow=lambda: 1, SendInput=send))
+    token = p._INPUT_STOP.set(stop)
+    try:
+        assert "did not accept" in d.type_text("AB", 1, (20, 30))
+        assert events == [2, 1]  # release the partial key pair and stop
+        stop.why = ""
+        events.clear()
+        assert "focused field changed" in d.type_text("AB", 1, (20, 30), lambda: False)
+        assert events == []
+        assert stop.why
+    finally:
+        p._INPUT_STOP.reset(token)
 
 
 # -- 2. numbered items ---------------------------------------------------------------
@@ -359,6 +582,7 @@ def _point_setup(monkeypatch, reply, items):
     sent = {}
     monkeypatch.setattr(d, "_snapshot", lambda w, fresh=False, unnamed=False: items)
     monkeypatch.setattr(d, "focus", lambda h: True)
+    monkeypatch.setattr(d, "_input_blocked", lambda *a, **k: "")
     monkeypatch.setattr(d.time, "sleep", lambda s: None)
     monkeypatch.setattr(
         ImageGrab, "grab", lambda bbox=None: Image.new("RGB", (400, 300))
@@ -379,7 +603,7 @@ def test_the_tag_the_model_reads_maps_to_that_controls_exact_spot(monkeypatch):
         d._El("", "Button", 380, 20, False),
     ]
     win, sent = _point_setup(monkeypatch, "2", items)
-    assert d._locate(win, "the bell icon") == (380, 20)  # tag 2: an icon with no name
+    assert d._locate(win, "the bell icon") == items[1]  # tag 2: an icon with no name
     assert sent["local"] is False and sent["prefer"] == "nano-omni"
     win, _ = _point_setup(monkeypatch, "NONE", items)
     assert d._locate(win, "a unicorn") is None
