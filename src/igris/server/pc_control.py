@@ -289,6 +289,8 @@ def _startup_entries() -> list[dict[str, Any]]:
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     """Run a tool. Returns a result, or {"confirm": text, "action": ..., "args": ...}."""
     if name == "open_app":
+        from igris.server.pilot_mode import input_cancel_reason
+
         target = str(args.get("name", "")).strip()
         # "the Edge browser", "Calculator app" -> "edge", "calculator"
         key = re.sub(
@@ -300,24 +302,33 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         ):
             from igris.server.desktop_control import focus
 
-            focus(hwnd)
+            if not focus(hwnd):
+                return input_cancel_reason() or f"Windows wouldn't let me focus {target}."
             return f"{target} was already open; I brought it to the front."
         if key in _ALIASES:
+            if reason := input_cancel_reason():
+                return reason
             os.startfile(_ALIASES[key])  # noqa: S606 -- fixed allow-list target
             return f"Opened {target}."
         lnks = _start_menu_shortcuts()
         hit = lnks.get(key) or next((p for n, p in lnks.items() if key in n), None)
         if hit:
+            if reason := input_cancel_reason():
+                return reason
             os.startfile(str(hit))  # noqa: S606 -- a Start Menu shortcut
             return f"Opened {hit.stem}."
         return f"I couldn't find an app called {target} in the Start Menu."
 
     if name == "open_website":
+        from igris.server.pilot_mode import input_cancel_reason
+
         raw = str(args.get("url_or_search", "")).strip()[:300]
         if not raw:
             return "Nothing to open."
         looks_url = "." in raw.split()[0] and " " not in raw
         if not looks_url:
+            if reason := input_cancel_reason():
+                return reason
             webbrowser.open(f"https://www.google.com/search?q={quote_plus(raw)}")
             return f"Searching Google for {raw}."
         url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
@@ -337,6 +348,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "desktop_click with app 'Edge' to read or click on it."
             )
         if base.split(".")[0] in said.lower() or base in said.lower():
+            if reason := input_cancel_reason():
+                return reason
             webbrowser.open(url)
             _OPENED[base] = time.monotonic()
             return f"Opened {host}."

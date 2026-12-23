@@ -12,6 +12,7 @@ Idea credit: Freefall (MIT, github.com/walidboulanouar/freefall).
 
 from __future__ import annotations
 
+import contextvars
 import ctypes
 import json
 import logging
@@ -96,11 +97,12 @@ def parse(line: str) -> tuple[str, dict[str, Any]] | None:
     if cmd == "click":
         if n is None and not text:
             return None
+        modifiers = _QUOTED.sub("", rest).lower()
         return cmd, {
             "id": n,
             "name": re.sub(r"\s*\(\w+\)$", "", text),  # "Clear (Button)" -> "Clear"
-            "double": "double" in rest.lower(),
-            "right": "right" in rest.lower(),
+            "double": bool(re.search(r"\bdouble\b", modifiers)),
+            "right": bool(re.search(r"\bright\b", modifiers)),
         }
     if cmd in ("open", "point", "say", "done"):
         return (cmd, {"text": text or rest}) if (text or rest) else None
@@ -144,10 +146,11 @@ class _Stop:
     def mark(self) -> None:  # where our last action left the pointer
         self.cursor = _cursor_pos()
 
-    def moved(self) -> bool:
-        if self.cursor and not self.why:
+    def moved(self, expected: tuple[int, int] | None = None) -> bool:
+        expected = expected if expected is not None else self.cursor
+        if expected and not self.why:
             x, y = _cursor_pos()
-            if abs(x - self.cursor[0]) + abs(y - self.cursor[1]) > MOVED_PX:
+            if abs(x - expected[0]) + abs(y - expected[1]) > MOVED_PX:
                 self.why = "You moved the mouse, so I stopped."
         return bool(self.why)
 
@@ -158,6 +161,23 @@ class _Stop:
 _ESC_LOCK = threading.Lock()
 _ESC_THREAD: threading.Thread | None = None
 _ACTIVE_STOP: _Stop | None = None
+_INPUT_STOP: contextvars.ContextVar[_Stop | None] = contextvars.ContextVar(
+    "talon_input_stop", default=None
+)
+
+
+def input_cancel_reason(
+    expected: tuple[int, int] | None = None, *, reason: str = ""
+) -> str:
+    """Check the stop belonging to this synchronous desktop action."""
+    stop = _INPUT_STOP.get()
+    if stop is None:
+        return reason
+    if reason and not stop.why:
+        stop.why = reason
+    if expected is not None and not stop.why:
+        stop.moved(expected)
+    return stop.why
 
 
 def _ensure_esc_watch() -> None:
@@ -208,6 +228,8 @@ def _cursor_pos() -> tuple[int, int]:
 
 
 def set_on(on: bool) -> str:
+    if not on and _ACTIVE_STOP is not None and not _ACTIVE_STOP.why:
+        _ACTIVE_STOP.why = "Talon was turned off, so I stopped."
     STATE.update(
         on=on,
         at=time.time(),
@@ -519,6 +541,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         return
     stop = _Stop()
     _ACTIVE_STOP = stop
+    input_token = _INPUT_STOP.set(stop)
     started = time.time()
     STATE.update(step=0, since=started, took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
@@ -573,6 +596,10 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             STATE["step"] = 1
             _cursor(state="flying", verb="open", label=first[1][:40], step=1)
             result = _do(conv, "open", {"text": first[1]}, said, stop, run_tool, "")
+            if stop.why:
+                yield finish(stop.why, "stopped")
+                set_on(False)
+                return
             ok = not re.match(r"I couldn't|That isn't|Nothing to", result)
             done_lines.append(f'open "{first[1]}" -> {result[:160]}')
             if result.startswith(_FOCUS_REFUSED):
@@ -656,6 +683,8 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                     target=None,
                 )
                 result = _do(conv, cmd, a, said, stop, run_tool, app)
+                if stop.why:
+                    break
                 _cursor(state="idle")
                 stop.mark()
                 done_lines.append(f"{line.strip()} -> {result[:160]}")
@@ -727,6 +756,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         )
     finally:
         desktop_control.GLIDE = False
+        _INPUT_STOP.reset(input_token)
         stop.close()
         if _ACTIVE_STOP is stop:
             _ACTIVE_STOP = None

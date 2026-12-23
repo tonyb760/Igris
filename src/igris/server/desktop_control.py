@@ -19,7 +19,7 @@ import functools
 import math
 import re
 import time
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 import psutil
 
@@ -175,6 +175,8 @@ def focus(hwnd: int) -> bool:
     our thread's input to the foreground thread for a moment makes us part of
     that owner, so SetForegroundWindow is honoured (no Alt-key trick needed).
     """
+    if _input_blocked():
+        return False
     if _user32.IsIconic(hwnd):
         _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     fg = _user32.GetForegroundWindow()
@@ -194,6 +196,8 @@ def focus(hwnd: int) -> bool:
             _user32.AttachThreadInput(me, t, False)
     time.sleep(0.15)
     if _user32.GetForegroundWindow() != hwnd:  # last resort: the Alt-tap unlock
+        if _input_blocked():
+            return False
         _user32.keybd_event(0x12, 0, 0, 0)
         _user32.keybd_event(0x12, 0, 2, 0)
         _user32.SetForegroundWindow(hwnd)
@@ -201,7 +205,19 @@ def focus(hwnd: int) -> bool:
     return _user32.GetForegroundWindow() == hwnd
 
 
-def press(combo: str) -> None:
+def _input_blocked(
+    hwnd: int | None = None, expected: tuple[int, int] | None = None
+) -> str:
+    """Stop before another native input if Talon is cancelled or focus is lost."""
+    from igris.server import pilot_mode
+
+    reason = ""
+    if hwnd is not None and _user32.GetForegroundWindow() != hwnd:
+        reason = "The foreground window changed, so I stopped."
+    return pilot_mode.input_cancel_reason(expected, reason=reason)
+
+
+def press(combo: str, hwnd: int | None = None) -> str | None:
     """Press e.g. 'f12', 'ctrl+shift+i' with real key events."""
     keys = [k.strip().lower() for k in combo.split("+") if k.strip()]
     vks = []
@@ -212,10 +228,17 @@ def press(combo: str) -> None:
             vks.append(ord(k.upper()))
         else:
             raise ValueError(f"Unknown key: {k}")
-    for vk in vks:
-        _user32.keybd_event(vk, 0, 0, 0)
-    for vk in reversed(vks):
-        _user32.keybd_event(vk, 0, 2, 0)
+    held = []
+    try:
+        for vk in vks:
+            if reason := _input_blocked(hwnd):
+                return reason
+            _user32.keybd_event(vk, 0, 0, 0)
+            held.append(vk)
+    finally:
+        for vk in reversed(held):
+            _user32.keybd_event(vk, 0, 2, 0)
+    return None
 
 
 GLIDE = (
@@ -249,7 +272,7 @@ def aim(el: Any) -> None:
         )
 
 
-def _glide(x: int, y: int) -> None:
+def _glide(x: int, y: int, hwnd: int | None = None) -> str | None:
     """Fly the pointer and Talon's cursor on a distance-scaled arc (150-300 ms)."""
     from igris.cursor_render import flight
 
@@ -259,33 +282,73 @@ def _glide(x: int, y: int) -> None:
     duration = (150 + min(150, math.dist(p0, (x, y)) / 8)) / 1000
     CURSOR["state"] = "flying"
     started = time.monotonic()
+    expected = p0
     # The overlay renders at 60 Hz. Use elapsed time rather than sleeping once
     # for each of 30 points: Windows scheduling can otherwise stretch the arc.
     while True:
+        if reason := _input_blocked(hwnd, expected):
+            return reason
         progress = min(1.0, (time.monotonic() - started) / duration)
         px, py = (x, y) if progress == 1.0 else flight(p0, (x, y), progress)
         CURSOR.update(x=px, y=py)
-        _user32.SetCursorPos(int(px), int(py))
+        expected = (int(px), int(py))
+        _user32.SetCursorPos(*expected)
         if progress == 1.0:
-            break
+            return None
         time.sleep(min(1 / 60, duration * (1 - progress)))
 
 
-def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
+def click_at(
+    x: int,
+    y: int,
+    *,
+    double: bool = False,
+    right: bool = False,
+    hwnd: int | None = None,
+    validate: Callable[[], bool] | None = None,
+) -> str | None:
     """Move the real mouse to screen point (x, y) and click."""
     down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
     if GLIDE:
-        _glide(int(x), int(y))
+        if reason := _glide(int(x), int(y), hwnd):
+            return reason
         CURSOR.update(x=x, y=y, state="click", click_t=time.time())
-    _user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.05)
+    else:
+        if reason := _input_blocked(hwnd):
+            return reason
+        _user32.SetCursorPos(int(x), int(y))
+    # The curved glide already gives Windows time to settle the pointer. Keep a
+    # short settle here, followed by fresh validation and the cancellation gate.
+    time.sleep(0.02 if GLIDE else 0.05)
     for _ in range(2 if double else 1):
+        if reason := _input_blocked(hwnd, (int(x), int(y))):
+            return reason
+        if validate is not None and not validate():
+            from igris.server import pilot_mode
+
+            return pilot_mode.input_cancel_reason(
+                reason="The target changed before the click, so I stopped."
+            )
+        if reason := _input_blocked(hwnd, (int(x), int(y))):
+            return reason
+        if hwnd is not None:
+            pt = (ctypes.c_long * 2)()
+            _user32.GetCursorPos(pt)
+            if (pt[0], pt[1]) != (int(x), int(y)):
+                from igris.server import pilot_mode
+
+                return pilot_mode.input_cancel_reason(
+                    reason="The pointer moved before the click, so I stopped."
+                )
         _user32.mouse_event(down, 0, 0, 0, 0)
         _user32.mouse_event(up, 0, 0, 0, 0)
         time.sleep(0.05)
+    return _input_blocked(hwnd, (int(x), int(y))) or None
 
 
-def type_text(text: str) -> None:
+def type_text(
+    text: str, hwnd: int | None = None, expected: tuple[int, int] | None = None
+) -> str | None:
     """Type any Unicode text with real key events (no clipboard involved)."""
 
     class KEYBDINPUT(ctypes.Structure):
@@ -303,16 +366,24 @@ def type_text(text: str) -> None:
     class INPUT(ctypes.Structure):
         _fields_ = [("type", w.DWORD), ("u", _U)]
 
+    if expected is None:
+        pt = (ctypes.c_long * 2)()
+        _user32.GetCursorPos(pt)
+        expected = (pt[0], pt[1])
     for ch in text:
+        if reason := _input_blocked(hwnd, expected):
+            return reason
         if GLIDE:  # Talon's chip shows the text as it goes in
             CURSOR.update(state="typing", typed=CURSOR["typed"] + ch)
         if ch == "\n":
-            press("enter")
+            if reason := press("enter", hwnd):
+                return reason
             continue
         for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE (+ KEYUP)
             inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
             _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         time.sleep(0.005)
+    return None
 
 
 # -- UI Automation -----------------------------------------------------------------
@@ -386,8 +457,13 @@ def switch_to_tab(site: str) -> bool:
         win = auto.ControlFromHandle(hwnd)
         for e in _snapshot(win, fresh=True):
             if e.type == "TabItem" and name in e.name.lower():
-                focus(hwnd)
-                click_at(e.x, e.y)
+                if not focus(hwnd):
+                    raise RuntimeError("Windows wouldn't let me focus the browser.")
+                if reason := click_at(
+                    e.x, e.y, hwnd=hwnd, validate=lambda: _target_at(e)
+                ):
+                    # Do not fall through to opening another tab after a stop.
+                    raise RuntimeError(reason)
                 return True
     return False
 
@@ -538,7 +614,7 @@ class _El(NamedTuple):
 # 3.3 s -> 0.1 s on a Facebook page. Reused for 15 s.
 # ponytail: positions can go stale if the window moves within those 15 s; a name
 # that isn't found, or a numbered item that moved, triggers a fresh read.
-_CACHE: dict[int, tuple[float, list[_El], list[str]]] = {}
+_CACHE: dict[int, tuple[float, list[_El], list[str], set[str] | None]] = {}
 _TTL_S = 15
 # Name, ControlType, BoundingRectangle, IsOffscreen, IsPassword, LocalizedControlType
 _PROPS = (30005, 30003, 30001, 30022, 30019, 30004)
@@ -570,6 +646,7 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
     els: list[_El] = []
     web: list[_El] = []  # a browser's web page: its links come before tabs and toolbars
     texts: list[str] = []
+    dialogs: set[str] | None = set()
     visited = 0
     try:  # a window closing mid-read raises a COM error: keep what was read
         stack = [(win.Element.BuildUpdatedCache(req), False, 0)]
@@ -586,6 +663,8 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             )
             in_page = in_page or (kind == "DocumentControl" and on_screen)
             name, local = e.CachedName or "", e.CachedLocalizedControlType or ""
+            if depth == 1 and kind == "WindowControl":
+                dialogs.add(name)
             text = name.strip()
             if (
                 visited <= 401
@@ -636,11 +715,14 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
                     (kids.GetElement(i), in_page, depth + 1)
                     for i in range(kids.Length - 1, -1, -1)
                 ]
+        if stack:  # the bounded walk was cut off before all direct children
+            dialogs = None
     except Exception:  # noqa: BLE001, S110 - partial is better than nothing
         texts = []  # fall back to the independent text read on a partial tree
+        dialogs = None
     els = web + els
     if not unnamed:
-        _CACHE[hwnd] = (now, els, texts)
+        _CACHE[hwnd] = (now, els, texts, dialogs)
     return els
 
 
@@ -716,7 +798,7 @@ _POINT = (
 )
 
 
-def _locate(win: Any, target: str) -> tuple[int, int] | None:
+def _locate(win: Any, target: str) -> _El | None:
     """Screen point of a described target, by sight. Free vision models can't place
     pixels (1-3 of 12 hits) but can read a number: so every clickable control Windows
     knows, named or not, gets a numbered tag on the screenshot ("set of marks") and the
@@ -731,18 +813,21 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     r = win.BoundingRectangle
     sw, sh = _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1)
     box = (max(r.left, 0), max(r.top, 0), min(r.right, sw), min(r.bottom, sh))
-    marks = [
-        e for e in _snapshot(win, fresh=True, unnamed=True) if e.type != "Heading"
-    ][:150]
-    focus(
-        win.NativeWindowHandle
-    )  # the picture is of the screen: another app may cover it
+    # The picture is of the screen: another app may cover it if focus fails.
+    if not focus(win.NativeWindowHandle):
+        return None
     CURSOR["hidden"] = True  # Talon's cursor must not be in the picture
     time.sleep(0.3)
     try:
+        controls = _snapshot(win, fresh=True, unnamed=True)
+        if any(e.password for e in controls) or _input_blocked(win.NativeWindowHandle):
+            return None
+        marks = [e for e in controls if e.type != "Heading"][:150]
         img = ImageGrab.grab(bbox=box).convert("RGB")
     finally:
         CURSOR["hidden"] = False
+    if _input_blocked(win.NativeWindowHandle):
+        return None
     draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=15)
     for n, e in enumerate(marks, 1):
         # in the control's top-left corner: a tag on its centre hid small icons (the
@@ -756,6 +841,8 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
         img = img.resize((round(img.width * k), round(img.height * k)))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
+    if _input_blocked(win.NativeWindowHandle):
+        return None
     said = vision_mode.look(
         base64.b64encode(buf.getvalue()).decode(),
         target,
@@ -766,8 +853,7 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     m = re.search(r"\d+", said or "")
     if not m or not 1 <= int(m[0]) <= len(marks):
         return None
-    hit = marks[int(m[0]) - 1]
-    return hit.x, hit.y
+    return marks[int(m[0]) - 1]
 
 
 def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
@@ -777,17 +863,21 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         return "Say what to click."
     if any(e.password for e in _snapshot(win, fresh=True)):
         return "A password field is on screen, so I won't send a picture of it. Click it yourself."
-    at = _locate(win, target)
-    if at is None:
+    hit = _locate(win, target)
+    if hit is None:
         return f"I looked but couldn't see “{target}” in {win.Name}."
     payload = {
         "name": target,
         "app": app,
-        "at": list(at),
+        "at": [hit.x, hit.y],
+        "target_name": hit.name,
+        "target_type": hit.type,
+        "target_password": hit.password,
+        "hwnd": win.NativeWindowHandle,
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
     }
-    if _RISKY.search(target):
+    if _RISKY.search(target) or _RISKY.search(hit.name):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
             "install or change something. Say yes to click it, or cancel.",
@@ -805,6 +895,14 @@ def _dialogs(win: Any) -> set[str]:
         }
     except Exception:  # noqa: BLE001 - the window is closing
         return set()
+
+
+def _visible_dialogs(win: Any) -> set[str]:
+    """Visible dialogs from the just-completed observation, not action validation."""
+    hit = _CACHE.get(win.NativeWindowHandle)
+    if hit and time.monotonic() - hit[0] < 2 and hit[3] is not None:
+        return hit[3]
+    return _dialogs(win)
 
 
 def shown_name(app: str, n: Any) -> str:
@@ -944,6 +1042,33 @@ def _find(win: Any, name: str) -> _El | None:
     return best
 
 
+def _target_at(target: _El) -> bool:
+    """Revalidate the element under the pointer after the animated movement."""
+    import uiautomation as auto
+
+    try:
+        ctrl = auto.ControlFromPoint(target.x, target.y)
+        for _ in range(8):  # the point may be over a child label of a button
+            if ctrl is None:
+                return False
+            kind = ctrl.ControlTypeName.removesuffix("Control")
+            name = ctrl.Name or ""
+            if not name and kind == "Group":
+                name = ctrl.LocalizedControlType or ""
+            if kind == target.type and _norm_label(name) == _norm_label(target.name):
+                rect = ctrl.BoundingRectangle
+                if (
+                    abs((rect.left + rect.right) // 2 - target.x) <= 12
+                    and abs((rect.top + rect.bottom) // 2 - target.y) <= 12
+                    and (kind != "Edit" or bool(ctrl.IsPassword) == target.password)
+                ):
+                    return True
+            ctrl = ctrl.GetParentControl()
+    except Exception:  # noqa: BLE001 - never inject into an unknown changed target
+        pass
+    return False
+
+
 # -- tools -------------------------------------------------------------------------
 
 
@@ -980,7 +1105,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             if rich:
                 if focused := _focused_info():
                     page["focused"] = focused
-                if dialogs := sorted(_dialogs(win)):
+                if dialogs := sorted(_visible_dialogs(win)):
                     page["dialogs"] = dialogs
             if texts := _texts(win, limit=25 if rich else 15, browser=rich):
                 page["text"] = texts
@@ -1003,6 +1128,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             payload = {
                 "name": ctrl.name,
                 "app": app,
+                "at": [ctrl.x, ctrl.y],
+                "target_type": ctrl.type,
+                "target_password": ctrl.password,
+                "hwnd": win.NativeWindowHandle,
                 "double": bool(args.get("double")),
                 "right": bool(args.get("right")),
             }
@@ -1015,7 +1144,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "args": payload,
                 }
             aim(ctrl)
-            return execute("click", {**payload, "at": [ctrl.x, ctrl.y]})  # this one
+            return execute("click", payload)
 
         if name == "desktop_point":
             return _point(win, app, args)
@@ -1034,20 +1163,31 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 field = ctrl.name
             elif field:
                 ctrl = _find(win, field)
+            expected = None
             if field:
                 if ctrl is None:
                     return f"I couldn't find a field called {field} in {win.Name}."
                 if ctrl.password:
                     return "That's a password field, so I won't type into it. Please type it yourself."
-                focus(win.NativeWindowHandle)
+                if not focus(win.NativeWindowHandle):
+                    return f"Windows wouldn't let me focus {win.Name}."
                 aim(ctrl)
-                click_at(ctrl.x, ctrl.y)
+                if reason := click_at(
+                    ctrl.x,
+                    ctrl.y,
+                    hwnd=win.NativeWindowHandle,
+                    validate=lambda: _target_at(ctrl),
+                ):
+                    return reason
+                expected = (ctrl.x, ctrl.y)
             elif not focus(win.NativeWindowHandle):
                 return f"Windows wouldn't let me focus {win.Name}."
             focused = auto.GetFocusedControl()
-            if focused is not None and getattr(focused, "IsPassword", False):
+            if focused is None:
+                return "I couldn't verify the focused field, so I stopped."
+            if getattr(focused, "IsPassword", False):
                 return "The focused field is a password field, so I won't type into it."
-            if GLIDE and not field and focused is not None:  # Talon: fly to the field
+            if GLIDE and not field:  # Talon: fly to the field
                 r = focused.BoundingRectangle
                 if r.right > r.left:
                     el = _El(
@@ -1060,8 +1200,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                         r.bottom - r.top,
                     )
                     aim(el)
-                    _glide(el.x, el.y)
-            type_text(text)
+                    if reason := _glide(el.x, el.y, win.NativeWindowHandle):
+                        return reason
+                    expected = (el.x, el.y)
+                    # Recheck after the animation; focus can change during it.
+                    current = auto.GetFocusedControl()
+                    if current is None or getattr(current, "IsPassword", False):
+                        return "The focused field is protected or unavailable, so I stopped."
+                    if not auto.ControlsAreSame(current, focused) or current.BoundingRectangle != r:
+                        return "The focused field changed, so I stopped."
+            if reason := type_text(text, win.NativeWindowHandle, expected):
+                return reason
             return f"Typed into {field or win.Name}."
 
     return f"Unknown desktop tool {name}"
@@ -1073,17 +1222,25 @@ def execute(action: str, args: dict[str, Any]) -> str:
     with auto.UIAutomationInitializerInThread():
         win = _window(args.get("app", ""))
         if action == "keys":
-            if win is not None and not focus(win.NativeWindowHandle):
+            if win is None:
+                return "The target window is gone, so I stopped."
+            if not focus(win.NativeWindowHandle):
                 return f"Windows wouldn't let me focus {win.Name}."
-            press(args["keys"])
-            return f"Pressed {args['keys']}" + (
-                f" in {win.Name}." if win is not None else "."
-            )
+            if reason := press(args["keys"], win.NativeWindowHandle):
+                return reason
+            return f"Pressed {args['keys']} in {win.Name}."
         if action == "click":
             if win is None:
                 return "That window is gone."
-            if args.get("at"):  # just checked: the very item asked for, not a namesake
-                ctrl = _El(args["name"], "", *args["at"], False)
+            if args.get("hwnd") is not None and win.NativeWindowHandle != args["hwnd"]:
+                return "The target window changed, so I stopped."
+            if args.get("at"):  # the exact item asked for, including its identity
+                ctrl = _El(
+                    args.get("target_name", args["name"]),
+                    args.get("target_type", ""),
+                    *args["at"],
+                    bool(args.get("target_password")),
+                )
             else:  # after a "yes": find it again, it may have moved
                 ctrl = _find(win, args["name"])
             if ctrl is None:
@@ -1092,13 +1249,18 @@ def execute(action: str, args: dict[str, Any]) -> str:
             # which took ~0.8 s a click.
             before = [] if GLIDE else [e.name for e in _snapshot(win)]
             dialogs = _dialogs(win)
-            focus(win.NativeWindowHandle)
-            click_at(
+            if not focus(win.NativeWindowHandle):
+                return f"Windows wouldn't let me focus {win.Name}."
+            if reason := click_at(
                 ctrl.x,
                 ctrl.y,
                 double=args.get("double", False),
                 right=args.get("right", False),
-            )
+                hwnd=win.NativeWindowHandle,
+                validate=(lambda: _target_at(ctrl)) if ctrl.type else None,
+            ):
+                return reason
+            label = args["name"]
             # Say whether it worked, so the brain doesn't report "done" on a click
             # that did nothing. Look a few times: GitHub swaps pages after ~1-2 s.
             # ponytail: a page slower than 2.5 s reads as unchanged.
@@ -1111,12 +1273,12 @@ def execute(action: str, args: dict[str, Any]) -> str:
             new = _dialogs(win) - dialogs
             if new:  # e.g. Facebook's "Reel" opens Windows' file picker over the page
                 return (
-                    f"Clicked “{ctrl.name}”; a window “{sorted(new)[0]}” opened over the page. If "
+                    f"Clicked “{label}”; a window “{sorted(new)[0]}” opened over the page. If "
                     "the user didn't ask for that, close it with desktop_keys esc."
                 )
             if GLIDE:
-                return f"Clicked “{ctrl.name}” in {win.Name}."
-            return f"Clicked “{ctrl.name}” in {win.Name}" + (
+                return f"Clicked “{label}” in {win.Name}."
+            return f"Clicked “{label}” in {win.Name}" + (
                 "; the page changed. If that was all the user asked, stop and say so."
                 if changed
                 else ", but nothing on the page changed."

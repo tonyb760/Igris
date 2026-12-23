@@ -11,6 +11,10 @@ from igris.server import pilot_mode as p
 def test_parse_commands():
     assert p.parse('open "Calculator"') == ("open", {"text": "Calculator"})
     assert p.parse("click #12")[1]["id"] == 12
+    assert not p.parse('click "Right action"')[1]["right"]
+    assert not p.parse('click "Double click action"')[1]["double"]
+    assert p.parse('click "Right action" right')[1]["right"]
+    assert p.parse('click #3 double')[1]["double"]
     assert p.parse('type #3 "hi"') == ("type", {"text": "hi", "id": 3})
     assert p.parse("press Ctrl + T") == ("press", {"keys": "ctrl+t"})
     assert p.parse("wait 9000") == ("wait", {"ms": 3000})
@@ -144,7 +148,7 @@ def test_open_reuses_an_open_app_and_tab(monkeypatch):
     monkeypatch.setitem(
         sys.modules,
         "igris.server.desktop_control",
-        types.SimpleNamespace(focus=focused.append),
+        types.SimpleNamespace(focus=lambda hwnd: focused.append(hwnd) or True),
     )
     out = pc_control.run("open_app", {"name": "Calculator"}, "open calculator")
     assert (
@@ -155,6 +159,27 @@ def test_open_reuses_an_open_app_and_tab(monkeypatch):
     monkeypatch.setattr(pc_control, "_switch_to_tab", lambda site: site == "github.com")
     out = pc_control.run("open_website", {"url_or_search": "github.com"}, "open github")
     assert out == "github.com was already open; I switched to its tab."
+
+
+def test_cancelled_app_lookup_cannot_launch_an_application(monkeypatch):
+    from igris.server import pc_control
+
+    stop = p._Stop()
+    launched = []
+
+    def running(app):
+        stop.why = "Talon was turned off, so I stopped."
+        return None
+
+    monkeypatch.setattr(pc_control, "_running", running)
+    monkeypatch.setattr(pc_control.os, "startfile", launched.append, raising=False)
+    token = p._INPUT_STOP.set(stop)
+    try:
+        result = pc_control.run("open_app", {"name": "Calculator"}, "open calculator")
+    finally:
+        p._INPUT_STOP.reset(token)
+    assert result == stop.why
+    assert launched == []
 
 
 def test_after_opening_a_site_it_reads_the_browser_window_for_it(monkeypatch):
