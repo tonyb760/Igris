@@ -245,6 +245,7 @@ def test_cancelled_typing_does_not_inject_next_character(monkeypatch):
 
     def send(count, buf, size):
         events.append(count)
+        return count
 
     def sleep(seconds):
         stop.why = "You pressed Esc twice, so I stopped."
@@ -258,7 +259,57 @@ def test_cancelled_typing_does_not_inject_next_character(monkeypatch):
         assert d.type_text("abc", 1, (20, 30)) == stop.why
     finally:
         p._INPUT_STOP.reset(token)
-    assert events == [1, 1]  # first Unicode key-down/up pair, nothing else
+    assert events == [2]  # first Unicode key-down/up pair, nothing else
+
+
+def test_unicode_input_pairs_and_incomplete_delivery(monkeypatch):
+    events = []
+
+    def send(count, inputs, size):
+        events.extend((entry.u.ki.wScan, entry.u.ki.dwFlags) for entry in inputs)
+        return count
+
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", lambda _: None)
+    monkeypatch.setattr(d, "_user32", NS(GetForegroundWindow=lambda: 1, SendInput=send))
+    assert d.type_text("A😀", 1, (20, 30)) is None
+    assert events == [
+        (65, 4),
+        (65, 6),
+        (0xD83D, 4),
+        (0xD83D, 6),
+        (0xDE00, 4),
+        (0xDE00, 6),
+    ]
+    monkeypatch.setattr(d._user32, "SendInput", lambda *args: 0)
+    assert "did not accept" in d.type_text("A", 1, (20, 30))
+
+
+def test_typing_refuses_changed_focus_and_releases_partial_pair(monkeypatch):
+    from igris.server import pilot_mode as p
+
+    events = []
+    stop = p._Stop()
+    monkeypatch.setattr(d, "GLIDE", False)
+    monkeypatch.setattr(d.time, "sleep", lambda _: None)
+    monkeypatch.setattr(p, "_cursor_pos", lambda: (20, 30))
+
+    def send(count, inputs, size):
+        events.append(count)
+        return 1
+
+    monkeypatch.setattr(d, "_user32", NS(GetForegroundWindow=lambda: 1, SendInput=send))
+    token = p._INPUT_STOP.set(stop)
+    try:
+        assert "did not accept" in d.type_text("AB", 1, (20, 30))
+        assert events == [2, 1]  # release the partial key pair and stop
+        stop.why = ""
+        events.clear()
+        assert "focused field changed" in d.type_text("AB", 1, (20, 30), lambda: False)
+        assert events == []
+        assert stop.why
+    finally:
+        p._INPUT_STOP.reset(token)
 
 
 # -- 2. numbered items ---------------------------------------------------------------

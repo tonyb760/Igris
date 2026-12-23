@@ -347,9 +347,13 @@ def click_at(
 
 
 def type_text(
-    text: str, hwnd: int | None = None, expected: tuple[int, int] | None = None
+    text: str,
+    hwnd: int | None = None,
+    expected: tuple[int, int] | None = None,
+    validate: Callable[[], bool] | None = None,
 ) -> str | None:
     """Type any Unicode text with real key events (no clipboard involved)."""
+    from igris.server import pilot_mode
 
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [
@@ -357,11 +361,24 @@ def type_text(
             ("wScan", w.WORD),
             ("dwFlags", w.DWORD),
             ("time", w.DWORD),
-            ("dwExtraInfo", ctypes.POINTER(w.ULONG)),
+            ("dwExtraInfo", ctypes.c_size_t),
         ]
 
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", w.LONG),
+            ("dy", w.LONG),
+            ("mouseData", w.DWORD),
+            ("dwFlags", w.DWORD),
+            ("time", w.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", w.DWORD), ("wParamL", w.WORD), ("wParamH", w.WORD)]
+
     class _U(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT), ("hi", HARDWAREINPUT)]
 
     class INPUT(ctypes.Structure):
         _fields_ = [("type", w.DWORD), ("u", _U)]
@@ -370,7 +387,13 @@ def type_text(
         pt = (ctypes.c_long * 2)()
         _user32.GetCursorPos(pt)
         expected = (pt[0], pt[1])
-    for ch in text:
+    for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+        if reason := _input_blocked(hwnd, expected):
+            return reason
+        if validate is not None and not validate():
+            return pilot_mode.input_cancel_reason(
+                reason="The focused field changed or became protected, so I stopped."
+            )
         if reason := _input_blocked(hwnd, expected):
             return reason
         if GLIDE:  # Talon's chip shows the text as it goes in
@@ -379,10 +402,30 @@ def type_text(
             if reason := press("enter", hwnd):
                 return reason
             continue
-        for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE (+ KEYUP)
-            inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
-            _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        time.sleep(0.005)
+        units = ch.encode("utf-16-le")
+        events = [
+            INPUT(
+                type=1,
+                u=_U(
+                    ki=KEYBDINPUT(
+                        0, int.from_bytes(units[i : i + 2], "little"), flags, 0, 0
+                    )
+                ),
+            )
+            for i in range(0, len(units), 2)
+            for flags in (0x0004, 0x0004 | 0x0002)
+        ]
+        inputs = (INPUT * len(events))(*events)
+        sent = _user32.SendInput(len(inputs), inputs, ctypes.sizeof(INPUT))
+        if sent != len(inputs):
+            if 0 < sent < len(inputs) and sent % 2:
+                _user32.SendInput(1, ctypes.byref(inputs[sent]), ctypes.sizeof(INPUT))
+            return pilot_mode.input_cancel_reason(
+                reason="Windows did not accept the complete text input. I stopped."
+            )
+        # Modern Windows editors can corrupt rapidly queued Unicode packets even
+        # when SendInput reports success. Pace complete character pairs.
+        time.sleep(0.025)
     return None
 
 
@@ -1207,11 +1250,42 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     current = auto.GetFocusedControl()
                     if current is None or getattr(current, "IsPassword", False):
                         return "The focused field is protected or unavailable, so I stopped."
-                    if not auto.ControlsAreSame(current, focused) or current.BoundingRectangle != r:
+                    if (
+                        not auto.ControlsAreSame(current, focused)
+                        or current.BoundingRectangle != r
+                    ):
                         return "The focused field changed, so I stopped."
-            if reason := type_text(text, win.NativeWindowHandle, expected):
+
+            def same_field() -> bool:
+                try:
+                    current = auto.GetFocusedControl()
+                    return (
+                        current is not None
+                        and not current.IsPassword
+                        and auto.ControlsAreSame(current, focused)
+                    )
+                except Exception:  # noqa: BLE001 - fail closed when focus cannot be verified
+                    return False
+
+            def field_value() -> str | None:
+                try:
+                    pattern = focused.GetValuePattern()
+                    return pattern.Value if pattern is not None else None
+                except Exception:  # noqa: BLE001 - many controls do not expose a value
+                    return None
+
+            before_value = field_value()
+            if reason := type_text(text, win.NativeWindowHandle, expected, same_field):
                 return reason
-            return f"Typed into {field or win.Name}."
+            if before_value == "" and same_field():
+                after_value = field_value()
+                if after_value is not None:
+                    if after_value.replace("\r\n", "\n").replace(
+                        "\r", "\n"
+                    ) == text.replace("\r\n", "\n").replace("\r", "\n"):
+                        return f"Typed into {field or win.Name}. Verified the resulting text."
+                    return "Windows accepted the input, but the resulting text did not match. Please check the field."
+            return f"Typed input into {field or win.Name}. Windows accepted the input; verify the resulting text."
 
     return f"Unknown desktop tool {name}"
 
