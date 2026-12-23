@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.6] - 2026-12-24
+
+### Improved
+
+- Native Talon desktop observation and animated cursor execution, with fresh target validation and existing permission checks.
+- Controlled Windows benchmark: approximately 21% lower workload completion time, 58% lower mean observation latency and 23% lower mean click latency compared with original Talon v1.0.5. Results are workload-specific.
+- Physical emergency stopping and cancellation during cursor movement, typing and application execution.
+
+### Fixed
+
+- Reliable Unicode input, including supplementary characters, checked Windows input delivery and live focused-field validation.
+- Order-dependent browser isolation test mocking.
+- No additional mandatory desktop automation dependencies.
+
 ## [1.0.5] - 2026-12-22
 
 ### Fixed

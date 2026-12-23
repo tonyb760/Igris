@@ -1,6 +1,6 @@
 ; Inno Setup script for Igris. Compile with scripts\install\build_installer.ps1
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.5"
+  #define MyAppVersion "1.0.6"
 #endif
 #define MyAppName "Igris"
 #define MyAppPublisher "Igris"

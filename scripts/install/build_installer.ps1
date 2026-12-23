@@ -7,7 +7,7 @@
   Cert:\LocalMachine\My. Signing requires signtool.exe from the Windows SDK.
 #>
 param(
-    [string]$Version = "1.0.5",
+    [string]$Version = "1.0.6",
     [string]$CertificateThumbprint = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
