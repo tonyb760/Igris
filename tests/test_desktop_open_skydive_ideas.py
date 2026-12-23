@@ -87,6 +87,36 @@ def test_one_cached_read_keeps_page_items_first_and_names_video_players(monkeypa
         "Back",
     ]  # page items first, in order
     assert calls == [1]  # one call for the whole window
+    assert d._texts(win, browser=True) == ["A video"]
+    assert calls == [1]  # text came from the same fresh UIA read
+    assert d._texts(win, browser=False) == []
+
+
+def test_glide_uses_elapsed_time_and_finishes_at_exact_target(monkeypatch):
+    clock = [0.0]
+    points = []
+
+    def sleep(seconds):
+        # Simulate Windows rounding each sleep to a 16 ms scheduling interval.
+        clock[0] += max(seconds, 0.016)
+
+    def cursor_pos(point):
+        point[0], point[1] = 100, 100
+
+    monkeypatch.setattr(d.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(d.time, "sleep", sleep)
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(GetCursorPos=cursor_pos, SetCursorPos=lambda x, y: points.append((x, y))),
+    )
+    monkeypatch.setattr(d, "CURSOR", {})
+    d._glide(220, 100)
+    assert len(points) > 5  # still animated, rather than one immediate jump
+    assert any(y < 100 for _, y in points)  # the curved flight remains
+    assert points[-1] == (220, 100)
+    assert d.CURSOR == {"state": "flying", "x": 220, "y": 100}
+    assert 0.165 <= clock[0] < 0.20
 
 
 # -- 2. numbered items ---------------------------------------------------------------

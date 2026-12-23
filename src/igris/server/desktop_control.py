@@ -250,20 +250,25 @@ def aim(el: Any) -> None:
 
 
 def _glide(x: int, y: int) -> None:
-    """Fly the pointer and Talon's cursor to (x, y) on a short arc: 250-450 ms."""
+    """Fly the pointer and Talon's cursor on a distance-scaled arc (150-300 ms)."""
     from igris.cursor_render import flight
 
     pt = (ctypes.c_long * 2)()
     _user32.GetCursorPos(pt)
     p0 = (pt[0], pt[1])
-    ms = 250 + min(200, math.dist(p0, (x, y)) / 5)
+    duration = (150 + min(150, math.dist(p0, (x, y)) / 8)) / 1000
     CURSOR["state"] = "flying"
-    steps = 30
-    for i in range(1, steps + 1):
-        px, py = flight(p0, (x, y), i / steps)
+    started = time.monotonic()
+    # The overlay renders at 60 Hz. Use elapsed time rather than sleeping once
+    # for each of 30 points: Windows scheduling can otherwise stretch the arc.
+    while True:
+        progress = min(1.0, (time.monotonic() - started) / duration)
+        px, py = (x, y) if progress == 1.0 else flight(p0, (x, y), progress)
         CURSOR.update(x=px, y=py)
         _user32.SetCursorPos(int(px), int(py))
-        time.sleep(ms / 1000 / steps)
+        if progress == 1.0:
+            break
+        time.sleep(min(1 / 60, duration * (1 - progress)))
 
 
 def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
@@ -533,7 +538,7 @@ class _El(NamedTuple):
 # 3.3 s -> 0.1 s on a Facebook page. Reused for 15 s.
 # ponytail: positions can go stale if the window moves within those 15 s; a name
 # that isn't found, or a numbered item that moved, triggers a fresh read.
-_CACHE: dict[int, tuple[float, list[_El]]] = {}
+_CACHE: dict[int, tuple[float, list[_El], list[str]]] = {}
 _TTL_S = 15
 # Name, ControlType, BoundingRectangle, IsOffscreen, IsPassword, LocalizedControlType
 _PROPS = (30005, 30003, 30001, 30022, 30019, 30004)
@@ -564,10 +569,13 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
     browser = win.ClassName == "Chrome_WidgetWin_1"
     els: list[_El] = []
     web: list[_El] = []  # a browser's web page: its links come before tabs and toolbars
+    texts: list[str] = []
+    visited = 0
     try:  # a window closing mid-read raises a COM error: keep what was read
-        stack = [(win.Element.BuildUpdatedCache(req), False)]
+        stack = [(win.Element.BuildUpdatedCache(req), False, 0)]
         while stack and len(els) + len(web) < 400:
-            e, in_page = stack.pop()
+            e, in_page, depth = stack.pop()
+            visited += 1
             kind = U.ControlTypeNames.get(e.CachedControlType, "")
             r = e.CachedBoundingRectangle
             on_screen = (
@@ -578,6 +586,18 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             )
             in_page = in_page or (kind == "DocumentControl" and on_screen)
             name, local = e.CachedName or "", e.CachedLocalizedControlType or ""
+            text = name.strip()
+            if (
+                visited <= 401
+                and depth <= 15
+                and len(texts) < 25
+                and kind == "TextControl"
+                and not e.CachedIsPassword
+                and len(text) <= 120
+                and any(ch.isalnum() for ch in text)
+                and text not in texts
+            ):
+                texts.append(text)
             if (
                 not name
                 and kind == "GroupControl"
@@ -613,14 +633,14 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             kids = e.GetCachedChildren()
             if kids:  # reversed onto the stack, so children come out in page order
                 stack += [
-                    (kids.GetElement(i), in_page)
+                    (kids.GetElement(i), in_page, depth + 1)
                     for i in range(kids.Length - 1, -1, -1)
                 ]
     except Exception:  # noqa: BLE001, S110 - partial is better than nothing
-        pass
+        texts = []  # fall back to the independent text read on a partial tree
     els = web + els
     if not unnamed:
-        _CACHE[hwnd] = (now, els)
+        _CACHE[hwnd] = (now, els, texts)
     return els
 
 
@@ -634,8 +654,13 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
         win.ClassName == "Chrome_WidgetWin_1" and not browser
     ):  # a browser page: the browser tools read it
         return []
+    # desktop_elements has just refreshed this window's cached UIA tree. Read
+    # its visible labels from that same pass instead of a second COM tree walk.
+    hit = _CACHE.get(win.NativeWindowHandle)
+    if hit and time.monotonic() - hit[0] < 2 and hit[2]:
+        return hit[2][:limit]
+    # Some UIA providers omit text in the cached tree; keep the existing fallback.
     out: list[str] = []
-    # ponytail: an uncached walk, capped at 400 controls; cache it if big windows lag
     for n, (c, _depth) in enumerate(auto.WalkControl(win, maxDepth=15)):
         if n > 400 or len(out) >= limit:
             break
