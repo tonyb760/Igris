@@ -22,11 +22,13 @@ Say “Igris” to get started. Run the AI on your PC with Ollama or connect you
 
 ## 🎬 See Igris in Action
 
-[![Watch the Igris v1.0.4 launch showcase](assets/launch/igris-showcase-poster.jpg)](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4)
+[![Watch the Igris v1.0.6 flagship video](https://github.com/tonyb760/Igris/releases/download/v1.0.6/Igris-v1.0.6-Flagship-Poster.png)](https://github.com/tonyb760/Igris/releases/download/v1.0.6/Igris-v1.0.6-Flagship-Master-1440p.mp4)
 
-**[▶ Watch the 57-second flagship video](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4)** · [26-second quick demo](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-GitHub-Demo.mp4) · [Captions](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.srt) · [Browse screenshots](#screenshots)
+**[▶ Watch Igris v1.0.6 in 1 minute 54 seconds](https://github.com/tonyb760/Igris/releases/download/v1.0.6/Igris-v1.0.6-Flagship-Master-1440p.mp4)** · [Captions (SRT)](https://github.com/tonyb760/Igris/releases/download/v1.0.6/Igris-v1.0.6-Flagship-Captions.srt) · [Browse screenshots](#screenshots)
 
-*Real Igris v1.0.4 interactions using fictional demo data: typed commands, local knowledge search, Windows desktop control, cited research and a reviewed code fix. The videos are silent.*
+With **Kokoro Heart narration** and a spoken reply from Igris, follow a fictional project from document search to parallel analysis. Review a code fix, inspect a sourced research report and explore model and permission controls. The video also covers Native Talon’s controlled benchmark results.
+
+**v1.0.4 archive** · [57-second launch video](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4) · [26-second quick demo](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-GitHub-Demo.mp4) · [Captions](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.srt)
 
 ## ✨ What's New in v1.0.6
 
