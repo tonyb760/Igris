@@ -98,3 +98,163 @@ def test_windows_shortcut_registration_matches_setup(key, monkeypatch):
     api.RegisterHotKey.assert_called_once_with(None, 1, 0x4000 | mask, vk)
     assert events.get_nowait()[0] == "error"
     api.GetMessageW.assert_not_called()
+
+
+@pytest.fixture
+def demo_config(monkeypatch):
+    from igris.server import model_settings as config
+    from igris.server import permissions
+
+    monkeypatch.setattr(permissions, "policy", lambda tool: "ask")
+    monkeypatch.setattr(config, "_file_keys", lambda: {})
+    monkeypatch.setattr(
+        config, "_key_for", lambda name, *args: "fiction" if name == "opencode" else ""
+    )
+    monkeypatch.setattr(config, "_current_provider", lambda: "opencode")
+    monkeypatch.setattr(config, "_env_or_file", lambda *args: "deepseek-demo")
+    return ("opencode", "deepseek-demo")
+
+
+def test_local_only_even_with_configured_provider(demo_config):
+    q = QuickActions(Mock(), {}, Mock(), None, Mock())
+    assert q.destinations() == {}
+    q.settings["selection_local_only"] = False
+    assert list(q.destinations().values()) == [demo_config]
+
+
+def test_per_request_consent_and_policy(demo_config, monkeypatch):
+    from igris.quick_actions import cloud_request
+    from igris.server import permissions
+
+    client = Mock()
+    args = (client, demo_config, "Explain", "fictional text", "")
+    with pytest.raises(ValueError):
+        cloud_request(*args, approved=False)
+    monkeypatch.setattr(permissions, "policy", lambda tool: "deny")
+    with pytest.raises(ValueError):
+        cloud_request(*args, approved=True)
+    client.post.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [200, 401, 429, 503, 307])
+def test_direct_selection_has_no_fallback(demo_config, code):
+    from igris.quick_actions import cloud_request
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.host)
+        assert req.url.host == "opencode.ai"
+        assert b"tools" not in req.content
+        assert b"Tuesday" in req.content
+        assert req.headers["Authorization"] == "Bearer fiction"
+        return httpx.Response(
+            code, json={"choices": [{"message": {"content": "Tuesday"}}]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+
+        def run():
+            return cloud_request(
+                c,
+                demo_config,
+                "Custom",
+                "Fictional Tuesday",
+                "Which day?",
+                approved=True,
+            )
+
+        if code == 200:
+            assert run() == "Tuesday"
+        else:
+            with pytest.raises(httpx.HTTPStatusError):
+                run()
+    assert calls == ["opencode.ai"]
+
+
+def test_focus_and_exclusion(monkeypatch):
+    import os
+
+    import psutil
+
+    from igris.quick_actions import capture
+
+    api = Mock()
+
+    def pid(hwnd, out):
+        out._obj.value = os.getpid()
+
+    api.GetWindowThreadProcessId.side_effect = pid
+    api.GetForegroundWindow.return_value = 1
+    auto = Mock()
+    assert capture(auto, api, {psutil.Process().name().lower()}) == ""
+    auto.GetFocusedControl.assert_not_called()
+    field = auto.GetFocusedControl.return_value
+    field.ProcessId = os.getpid()
+    field.IsPassword = False
+    field.GetTextPattern.return_value.GetSelection.return_value = [
+        Mock(GetText=lambda n: "text")
+    ]
+    api.GetForegroundWindow.side_effect = [1, 2]
+    assert capture(auto, api, set()) == ""
+    api.GetForegroundWindow.side_effect = None
+    auto.ControlsAreSame.return_value = False
+    assert capture(auto, api, set()) == ""
+
+
+def test_no_ollama_and_upgrade_settings(tmp_path, monkeypatch):
+    from igris import igris_desktop as desktop
+
+    monkeypatch.setattr(desktop, "SETTINGS", tmp_path / "desktop.json")
+    desktop.save_settings(
+        {"widget": False, "selection_key": "F8", "selection_local_only": True}
+    )
+    s = desktop.load_settings()
+    assert not s["widget"] and s["selection_key"] == "F8"
+    q = QuickActions(Mock(), {}, Mock(), None, Mock())
+    assert "No local models" in q.check()
+
+
+def test_custom_and_limit():
+    from igris.quick_actions import messages
+
+    assert messages("Custom", "東京", "Count letters")[0]["content"].startswith(
+        "Count letters"
+    )
+    with pytest.raises(ValueError):
+        messages("Custom", "Tuesday", "   ")
+    with pytest.raises(ValueError):
+        messages("Custom", "Tuesday", "a" * 501)
+
+
+def test_late_reply_discarded_after_close():
+    q = QuickActions(Mock(), {}, Mock(), None, Mock())
+    win = Mock()
+    q.window = win
+    callback = Mock()
+    q.events.put(("done", (win, callback, "private")))
+    q.dismiss(win)
+    q.poll()
+    callback.assert_not_called()
+
+
+def test_local_inference_failure_and_retry():
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "demo", "size": 20}]})
+        if req.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        if calls.count("/api/chat") == 1:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    with httpx.Client(
+        base_url="http://127.0.0.1", transport=httpx.MockTransport(handler)
+    ) as c:
+        with pytest.raises(httpx.ConnectError):
+            transform(c, "demo", "Explain", "example")
+        assert transform(c, "demo", "Explain", "example") == "ok"
+    assert calls == ["/api/tags", "/api/show", "/api/chat"] * 2

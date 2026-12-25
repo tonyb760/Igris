@@ -589,6 +589,10 @@ class Mouth:
         if re.search(r"[a-z0-9]", text, re.I):
             self.q.put((self.gen, text))
 
+    def say_offline(self, text: str) -> None:
+        """Selection results must never enter the online synthesis queue."""
+        self.ready.put((self.gen, text, None))
+
     def stop(self) -> None:
         import sounddevice as sd
 
@@ -662,7 +666,7 @@ class Mouth:
 
         if self._sapi is None:
             self._sapi = comtypes.client.CreateObject("SAPI.SpVoice")
-        self._sapi.Speak(text, 1)  # async
+        self._sapi.Speak(text, 1 | 16)  # async, plain text (SVSFIsNotXML)
         while gen == self.gen and not self._sapi.WaitUntilDone(100):
             pass
 
@@ -1591,7 +1595,12 @@ class Widget:
         from igris.quick_actions import QuickActions
 
         self.quick = QuickActions(
-            self.root, self.app.s, save_settings, _ollama_local_url(), lambda: open_hud(settings=True)
+            self.root,
+            self.app.s,
+            save_settings,
+            _ollama_local_url(),
+            lambda: open_hud(settings=True),
+            self.app.mouth.say_offline,
         )
         if self.app.first_setup:
             self.root.after(1500, self.quick.setup)
