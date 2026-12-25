@@ -1588,7 +1588,15 @@ class Widget:
         self._pill_init(tk, sw)
 
         self.v_listen = tk.BooleanVar(value=bool(app.s.get("listening", True)))
+        from igris.quick_actions import QuickActions
+
+        self.quick = QuickActions(
+            self.root, self.app.s, save_settings, _ollama_local_url(), lambda: open_hud(settings=True)
+        )
+        if self.app.first_setup:
+            self.root.after(1500, self.quick.setup)
         self.menu = tk.Menu(self.win, tearoff=0)
+        self.menu.add_command(label="Quick setup and selection", command=self.quick.setup)
         self.menu.add_command(label="Open Igris", command=open_hud)
         self.menu.add_command(
             label="Settings…", command=lambda: open_hud(settings=True)
@@ -1839,6 +1847,7 @@ class IgrisApp:
 
     def __init__(self):
         self.started = time.time()
+        self.first_setup = not SETTINGS.exists()
         self.s = load_settings()
         self.mouth = Mouth(self.s)
         self.brain = Brain(self.mouth)
