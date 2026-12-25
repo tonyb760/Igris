@@ -258,3 +258,36 @@ def test_local_inference_failure_and_retry():
             transform(c, "demo", "Explain", "example")
         assert transform(c, "demo", "Explain", "example") == "ok"
     assert calls == ["/api/tags", "/api/show", "/api/chat"] * 2
+
+
+def test_cloud_setup_and_permission_catalog(demo_config, monkeypatch):
+    from igris.server import igris_brain as brain
+    from igris.server import permissions
+
+    monkeypatch.setattr(brain, "_modules", lambda: [])
+    q = QuickActions(Mock(), {"selection_local_only": False}, Mock(), None, Mock())
+    assert "Cloud available" in q.check()
+    assert any(t["name"] == "selection_cloud" for t in permissions.tool_catalog())
+
+
+def test_cloud_retry_after_timeout(demo_config):
+    from igris.quick_actions import cloud_request
+
+    calls = []
+
+    def send(req):
+        calls.append(req.url.host)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "Monday"}}]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        args = (client, demo_config, "Explain", "Fictional Monday", "")
+        with pytest.raises(httpx.ReadTimeout):
+            cloud_request(*args, approved=True)
+        with pytest.raises(ValueError):
+            cloud_request(*args, approved=False)
+        assert cloud_request(*args, approved=True) == "Monday"
+    assert calls == ["opencode.ai", "opencode.ai"]

@@ -299,7 +299,7 @@ class QuickActions:
             )
             label(
                 "Select text and use your shortcut after restarting Igris."
-                "\nLocal by default. Each cloud request requires confirmation."
+                "\nLocal by default. Save and reopen after changing cloud access."
             )
             choices = {"Off": "Off"}
             choices.update({spec[0]: key for key, spec in SHORTCUTS.items()})
@@ -382,6 +382,7 @@ class QuickActions:
                 self.settings.update(updates)
                 win.destroy()
 
+            ttk.Button(win, text="Skip", command=win.destroy).pack(side="left")
             ttk.Button(win, text="Save and close", command=apply).pack(side="left")
             ttk.Button(
                 win,
@@ -575,16 +576,21 @@ class QuickActions:
             names = self.available()
         except Exception:
             names = []
-        lines.append(
-            f"{len(names)} local models detected"
-            if names
-            else "No local models detected. Check Ollama or configure chat in Settings."
-        )
-        lines.append(
-            "Try a small model first."
-            if ram < 16
-            else "Try selecting a paragraph and choosing Summarize."
-            if names
-            else "Try typing a question after setup."
-        )
+        if names:
+            lines.append(f"{len(names)} local models detected")
+        else:
+            lines.append("No local models detected")
+        if self.settings.get("selection_local_only", True) is False and cloud_choices():
+            lines.append("Cloud available • try the sample and review the destination.")
+        elif names:
+            lines.append(
+                "Try a small model first."
+                if ram < 16
+                else "Try the sample and choose Summarize."
+            )
+        else:
+            lines.append(
+                "Start Ollama or configure a provider in Settings. "
+                "Save before trying cloud selection."
+            )
         return "\n".join(lines)
