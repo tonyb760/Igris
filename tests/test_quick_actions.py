@@ -75,3 +75,26 @@ def test_edit_without_selection_support():
     field = Mock(IsPassword=False)
     field.GetTextPattern.return_value = None
     assert selected(field) == ""
+
+
+@pytest.mark.parametrize("key", ["I", "J", "K", "F8"])
+def test_windows_shortcut_registration_matches_setup(key, monkeypatch):
+    import sys
+
+    from igris import quick_actions as qa
+
+    api = Mock()
+    api.RegisterHotKey.return_value = False
+    monkeypatch.setattr(qa.ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    monkeypatch.setitem(sys.modules, "uiautomation", Mock())
+    events = qa.Queue()
+    qa.listen(events, key)
+    chord, mask, vk = (
+        ("Ctrl + Shift + F8", 6, 119)
+        if key == "F8"
+        else (f"Ctrl + Alt + {key}", 3, ord(key))
+    )
+    assert qa.SHORTCUTS[key][0] == chord
+    api.RegisterHotKey.assert_called_once_with(None, 1, 0x4000 | mask, vk)
+    assert events.get_nowait()[0] == "error"
+    api.GetMessageW.assert_not_called()

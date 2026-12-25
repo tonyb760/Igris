@@ -11,7 +11,8 @@ LIMIT = 6000
 ACTIONS = {
     "Summarize": "Summarize the passage in three concise bullets.",
     "Explain": "Explain the passage or code in plain language.",
-    "Polish": "Improve clarity, preserve meaning and return only the revision.",
+    "Polish": "Improve clarity in the original language. Never translate. "
+    "Preserve meaning and return only the revision.",
     "Translate": "Translate the passage into English.",
 }
 
@@ -67,7 +68,17 @@ def transform(client, model, action, passage):
     )
 
 
+# RegisterHotKey uses MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4.
+# Keep the visible chord and its registration together. F8 avoids AltGr.
+SHORTCUTS = {
+    **{key: (f"Ctrl + Alt + {key}", 0x0003, ord(key)) for key in "IJK"},
+    "F8": ("Ctrl + Shift + F8", 0x0006, 0x77),
+}
+MOD_NOREPEAT = 0x4000
+
+
 def listen(events, key):
+    _, modifiers, vk = SHORTCUTS[key]
     try:
         import uiautomation as auto
     except ImportError:
@@ -81,7 +92,7 @@ def listen(events, key):
 
     api = ctypes.windll.user32
     msg = wintypes.MSG()
-    if not api.RegisterHotKey(None, 1, 0x4006, ord(key)):
+    if not api.RegisterHotKey(None, 1, modifiers | MOD_NOREPEAT, vk):
         events.put(("error", "Shortcut in use. Choose another in Quick setup."))
         return
     try:
@@ -111,7 +122,7 @@ class QuickActions:
         self.window = None
         self.error = ""
         key = settings.get("selection_key", "Off")
-        if key in ("I", "J", "K"):
+        if isinstance(key, str) and key in SHORTCUTS:
             threading.Thread(
                 target=listen, args=(self.events, key), daemon=True
             ).start()
@@ -190,17 +201,29 @@ class QuickActions:
                 ),
             )
             label(
-                "Select text and press Ctrl + Alt + the letter below."
+                "Select text and use your shortcut after restarting Igris."
                 "\nOnly local Ollama models are used for selections."
             )
-            choice = ttk.Combobox(win, state="readonly", values=("Off", "I", "J", "K"))
-            choice.set(self.settings.get("selection_key", "Off"))
+            choices = {"Off": "Off"}
+            choices.update({spec[0]: key for key, spec in SHORTCUTS.items()})
+            choice = ttk.Combobox(win, state="readonly", values=list(choices))
+            saved = self.settings.get("selection_key")
+            choice.set(next((k for k, v in choices.items() if v == saved), "Off"))
             choice.pack(anchor="w")
-            label(self.error or "Shortcut changes take effect after restarting Igris.")
+            notice = label(
+                self.error or "Use Ctrl + Shift + F8 if Ctrl + Alt types accents."
+            )
 
             def apply():
-                self.settings["selection_key"] = choice.get()
-                self.save(self.settings)
+                key = choices[choice.get()]
+                try:
+                    self.save({**self.settings, "selection_key": key})
+                except OSError:
+                    notice.configure(
+                        text="Could not save. Check settings folder access."
+                    )
+                    return
+                self.settings["selection_key"] = key
                 win.destroy()
 
             ttk.Button(win, text="Save and close", command=apply).pack(side="left")
@@ -223,7 +246,7 @@ class QuickActions:
             fg="white",
             font=("Segoe UI", 11),
         )
-        box.pack()
+        box.pack(fill="both", expand=True)
         box.insert("1.0", text)
         box.configure(state="disabled")
         status = label("Looking for local Ollama models…")
@@ -234,8 +257,13 @@ class QuickActions:
             status.configure(
                 text="Result • select and press Ctrl+C to copy"
                 if result
-                else "No answer. Check Ollama and retry the shortcut."
+                else "No answer. Check Ollama or choose another model."
             )
+            if not result:
+                picker.configure(state="readonly")
+                for button in buttons:
+                    button.configure(state="normal")
+                return
             if result:
                 box.configure(state="normal")
                 box.delete("1.0", "end")
@@ -288,7 +316,6 @@ class QuickActions:
         import os
 
         import psutil
-        import sounddevice as sd
 
         ram = psutil.virtual_memory().total / 2**30
         lines = [f"{ram:.1f} GB RAM • {psutil.cpu_count()} logical processors"]
@@ -304,6 +331,8 @@ class QuickActions:
         if provider and provider.replace("-", "").isalnum() and len(provider) < 32:
             lines.append(f"Chat provider: {provider}")
         try:
+            import sounddevice as sd
+
             devices = sd.query_devices()
             for key, title in [
                 ("max_input_channels", "Microphone"),
@@ -320,7 +349,7 @@ class QuickActions:
         except Exception:
             names = []
         lines.append(
-            f"{len(names)} local models • try {names[0]}"
+            f"{len(names)} local models detected"
             if names
             else "No local models detected. Check Ollama or configure chat in Settings."
         )
