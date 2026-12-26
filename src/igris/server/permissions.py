@@ -192,6 +192,16 @@ def tool_catalog() -> list[dict[str, Any]]:
             add(tool, "mcp")
     except Exception as exc:
         logger.debug("Permission Center could not list MCP tools: %s", exc)
+    add(
+        {
+            "function": {
+                "name": "selection_cloud",
+                "description": "Confirm each cloud selection request. "
+                "Local-only mode blocks external requests.",
+            }
+        },
+        "quick_actions",
+    )
     return out
 
 

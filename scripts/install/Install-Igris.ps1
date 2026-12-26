@@ -27,10 +27,33 @@ param(
     [switch]$StartWithWindows,
     [switch]$DesktopShortcut,
     [switch]$NoLaunch,
+    [switch]$Isolated,
     [switch]$ConfigureBrainOnly,
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
+if ($Isolated) {
+    if (-not $PSBoundParameters.ContainsKey('InstallDir') -or -not $PSBoundParameters.ContainsKey('ConfigDir')) {
+        throw 'Isolated installation requires explicit InstallDir and ConfigDir paths.'
+    }
+    $defaultInstall = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Igris')).TrimEnd('\')
+    $defaultConfig = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.igris')).TrimEnd('\')
+    $targetInstall = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    $targetConfig = [IO.Path]::GetFullPath($ConfigDir).TrimEnd('\')
+    foreach ($target in @($targetInstall, $targetConfig)) {
+        foreach ($protected in @($defaultInstall, $defaultConfig)) {
+            if ($target -ieq $protected -or $target.StartsWith($protected + '\', [StringComparison]::OrdinalIgnoreCase) -or $protected.StartsWith($target + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Isolated paths must not overlap the default installation or configuration.'
+            }
+        }
+    }
+    if ($targetInstall -ieq $targetConfig -or $targetInstall.StartsWith($targetConfig + '\', [StringComparison]::OrdinalIgnoreCase) -or $targetConfig.StartsWith($targetInstall + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Isolated installation and configuration paths must be separate.'
+    }
+    if ($StartWithWindows -or $DesktopShortcut -or -not $NoLaunch) {
+        throw 'Isolated installation requires -NoLaunch and does not create shortcuts or autostart entries.'
+    }
+}
 $ConfigPath = Join-Path $ConfigDir "cloud-keys.env"
 $InstallLog = Join-Path $ConfigDir "install.log"
 function Write-InstallLog($m) {
@@ -652,13 +675,14 @@ if ((Test-NodeToolchain) -and $npm -and (Test-Path (Join-Path $frontend "package
     throw "Node.js 24+ (npm 11.19+) is required to build the HUD and no bundled HUD build exists. Install Node.js from https://nodejs.org and re-run."
 }
 
-$docs = [Environment]::GetFolderPath("MyDocuments")
+$docs = if ($Isolated) { $ConfigDir } else { [Environment]::GetFolderPath("MyDocuments") }
 if ($docs) { New-Item -ItemType Directory -Force -Path (Join-Path $docs "Knowledge Base") | Out-Null; Say "Knowledge Base ready: $(Join-Path $docs 'Knowledge Base')" }
 
 $choice = Resolve-BrainSetup -ProviderName $Provider -Key $ApiKey -ModelName $Model -Base $ApiBase -SetupFile $SetupConfigFile
 Invoke-BrainSetup -Choice $choice -TargetPath $ConfigPath
 Invoke-VoiceSetup -SelectionFile $VoiceConfigFile -InstallDir $InstallDir -ConfigDir $ConfigDir -PythonExe $py
 
+if (-not $Isolated) {
 $shell = New-Object -ComObject WScript.Shell
 $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Igris.lnk"
 $lnk = $shell.CreateShortcut($startMenu)
@@ -679,6 +703,7 @@ if ($StartWithWindows) {
     $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     Set-ItemProperty -Path $run -Name "Igris" -Value ('"' + (Join-Path $InstallDir ".venv\Scripts\pythonw.exe") + '" -m igris.igris_desktop')
     Say "Start with Windows enabled"
+}
 }
 Say "Installed to $InstallDir"
 if (-not $NoLaunch) {

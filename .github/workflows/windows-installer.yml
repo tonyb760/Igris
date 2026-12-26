@@ -30,6 +30,17 @@ jobs:
       SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
       SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
     steps:
+      - name: Require signing configuration for trusted builds
+        if: vars.REQUIRE_SIGNED_INSTALLER == 'true'
+        shell: pwsh
+        run: |
+          foreach ($key in @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG',
+                             'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) {
+              throw "Signing required but missing $key"
+            }
+          }
+
       - name: Check out repository
         uses: actions/checkout@v7
         with:
