@@ -1989,6 +1989,19 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
     """
     from igris.server import profiles as _profiles
 
+    if conv == "hud-temporary":
+        # No tool loop, recall, draft approvals, action logging or recent steps.
+        yield _chat_text(
+            [
+                {
+                    "role": "system",
+                    "content": "Temporary chat. No tools or stored memory are available. Never claim an action was performed.",
+                },
+                *messages,
+            ]
+        )
+        return
+
     _ACTIVE_PROFILE[conv] = _profiles.resolve(profile)
     messages = [
         {**m, "content": _fix_heard(m["content"])}
@@ -2401,6 +2414,39 @@ def igris_apps(request: Request, day: str = "today") -> dict[str, Any]:
     from igris.server import app_tracker
 
     return app_tracker.usage(day, 5)
+
+
+class ProjectFactRequest(BaseModel):
+    project: str = Field(min_length=1, max_length=64)
+    action: str = "list"
+    ident: str = Field(default="", max_length=32)
+    fact: str = Field(default="", max_length=300)
+    days: int = 30
+
+
+@igris_router.post("/v1/igris/project-facts")
+def manage_project_facts(request: Request, body: ProjectFactRequest):
+    from igris import owner_lock, phone_link
+    from igris.server import assistant_tools, permissions
+
+    _check(request, json_body=True)
+    if not phone_link.is_local(request.headers) or (
+        owner_lock.locked() and not owner_lock.owner_ok.get()
+    ):
+        raise HTTPException(403, "Local owner access required.")
+    required = {"recall"}
+    if body.action == "save":
+        required.add("remember")
+    elif body.action == "forget":
+        required.add("forget")
+    if any(permissions.policy(name) != "allow" for name in required):
+        raise HTTPException(403, "Memory access restricted by Permission Center.")
+    try:
+        return assistant_tools.project_facts(
+            body.project, body.action, body.ident, body.fact, body.days
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @igris_router.post("/v1/igris/reply")

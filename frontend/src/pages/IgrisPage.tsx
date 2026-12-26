@@ -1,3 +1,4 @@
+import { ProjectFacts } from './ProjectFacts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { Brain, Crosshair, Eye, Gauge, History, Keyboard, MessageSquare, Mic, MicOff, Play, Power, Send, Settings2, Square, X } from 'lucide-react';
@@ -516,6 +517,8 @@ export function IgrisPage() {
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
+  const [temporary, setTemporary] = useState(false);
+  const temporaryRef = useRef(false);
   const [log, setLog] = useState<Line[]>([]);
   const seenHistoryRef = useRef<Set<string>>(new Set());
   const rememberHistory = useCallback((entries: HistoryEntry[]) => {
@@ -530,6 +533,7 @@ export function IgrisPage() {
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
     // Shared chat: show where you left off (on the PC or the phone), and remember it.
     const past = await fetchHistory(60);
+    if (temporaryRef.current) return;
     rememberHistory(past);
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
@@ -548,7 +552,7 @@ export function IgrisPage() {
     let cancelled = false;
     const sync = async () => {
       const past = await fetchHistory(60);
-      if (cancelled) return;
+      if (cancelled || temporaryRef.current) return;
       const fresh = past.filter((e) => !seenHistoryRef.current.has(e.id));
       if (!fresh.length) return;
       rememberHistory(fresh);
@@ -1162,7 +1166,7 @@ export function IgrisPage() {
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
-        localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+        if (!temporaryRef.current) localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         say({ role: 'igris', text: 'Fresh start.' });
         abortRef.current = null;
         return resume();
@@ -1258,10 +1262,10 @@ export function IgrisPage() {
             headers: authHeaders({ 'Content-Type': 'application/json' }),
             // events: status frames (effort, tool use) for the orb, mixed into the text
             body: JSON.stringify({
-              conversation_id: 'voice',
+              conversation_id: temporaryRef.current ? 'hud-temporary' : 'voice',
               messages,
               events: true,
-              image: (visionRef.current && visionFrame.grab()) || undefined,
+              image: (!temporaryRef.current && visionRef.current && visionFrame.grab()) || undefined,
             }),
             signal: abort.signal,
           });
@@ -1347,7 +1351,7 @@ export function IgrisPage() {
       if (full) {
         // History goes back to the cloud, so store it without the creator's name.
         historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-        void logTurn(text, cleanForSpeech(full, s.creator), rememberHistory); // PC and phone share it
+        if (!temporaryRef.current) void logTurn(text, cleanForSpeech(full, s.creator), rememberHistory); // PC and phone share it
       }
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       if (!silentTalon) markSpoke();
@@ -2194,7 +2198,7 @@ export function IgrisPage() {
             {link === 'pc' ? 'Online' : link === 'synced' ? 'Linked to PC' : 'Standalone'}
           </span>
         </div>
-        <div className="ig-brand-credit">IGRIS</div>
+        <div className="ig-brand-credit">{temporary ? 'TEMPORARY CHAT' : 'IGRIS'}</div>
       </header>
 
       <nav className="ig-top-actions" aria-label="Igris controls">
@@ -2707,6 +2711,24 @@ export function IgrisPage() {
               <ModelsPanel />
             ) : (
               <>
+            {!onPhone() && <fieldset>
+              <legend>Conversation memory</legend>
+              <label><input type="checkbox" checked={temporary} disabled={phase !== 'idle'} onChange={(e) => {
+                if (phaseRef.current !== 'idle' || abortRef.current) return;
+                temporaryRef.current = e.target.checked;
+                setTemporary(e.target.checked);
+                setDraft('');
+                setLog([]);
+                historyRef.current = [];
+                replyRef.current = '';
+              }} /> Temporary HUD chat</label>
+              <small>Switching starts a fresh chat and clears the draft. Temporary chat skips saved facts, assistant tools and shared history. Provider policies and desktop voice history still apply.</small>
+              {!temporary && <ProjectFacts insert={(fact) => {
+                setDraft((text) => [text, fact].filter(Boolean).join(' '));
+                setShowSettings(false);
+                setComposerOpen(true);
+              }} />}
+            </fieldset>}
             <fieldset>
               <legend>Quick actions shortcut</legend>
               <small>For Windows-wide access, choose Quick setup and selection from the desktop orb menu.</small>
