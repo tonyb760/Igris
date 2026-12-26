@@ -2997,6 +2997,24 @@ def igris_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any]
     return {"ok": True}
 
 
+_palette = {"open":0.0,"cancel":0.0}
+
+
+@igris_router.post("/v1/igris/palette")
+def palette_event(request: Request, cancel: float = 0, completed: bool = False) -> dict:
+    _check(request, json_body=True)
+    from igris import phone_link
+    if not phone_link.is_local(request.headers):
+        raise HTTPException(403)
+    if cancel:
+        if cancel == _palette["open"]:
+            _palette["cancel"] = 0 if completed else cancel
+            _palette["open"] = 0
+    else:
+        _palette["open"] = time.time()
+    return dict(_palette)
+
+
 @igris_router.post("/v1/igris/close-hud")
 def igris_close_hud(request: Request) -> dict[str, Any]:
     """Close just the HUD window from its X button; tray/orb stay running."""
@@ -3062,6 +3080,7 @@ def igris_events(
         "restart_at": _RESTART["at"],
         "quit_at": _QUIT["at"],
         "close_hud_at": _CLOSE_HUD["at"],
+        "palette": dict(_palette),
         "subagents": subagent_chips,
         "voice_setup_at": _VOICE_SETUP["at"],
         "vision_at": _VISION["at"],

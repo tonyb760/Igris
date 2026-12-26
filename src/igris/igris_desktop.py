@@ -1601,6 +1601,7 @@ class Widget:
             _ollama_local_url(),
             lambda: open_hud(settings=True),
             self.app.mouth.say_offline,
+            self.app.open_palette,
         )
         if self.app.first_setup:
             self.root.after(1500, self.quick.setup)
@@ -1794,6 +1795,7 @@ class Widget:
 
     def _frame(self):
         if self.app.done:
+            self.quick.close()
             self.root.destroy()
             return
         self._pill_frame()
@@ -1870,6 +1872,7 @@ class IgrisApp:
         self.icon = None
         self.done = False
         self._quitting = False
+        self.palette_return = None
         self.hud_close_seen = self.started
 
     def _image(self, rgb):
@@ -1896,6 +1899,18 @@ class IgrisApp:
         self.icon.icon = self._image(self.COLORS[state])
         self.icon.title = self.TIPS[state]
 
+    def open_palette(self, previous):
+        entry = self.palette_return
+        if entry and previous == _hud_window() and time.time()-entry[0] < 120:
+            previous = entry[1]
+        try:
+            result = httpx.post(f"{API}/v1/igris/palette",json={},timeout=1,trust_env=False)
+            result.raise_for_status()
+            self.palette_return = (result.json()["open"],previous)
+            open_hud()
+        except (httpx.HTTPError,ValueError,KeyError):
+            open_hud()
+
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
         vision = False
@@ -1904,6 +1919,15 @@ class IgrisApp:
                 d = httpx.get(
                     f"{API}/v1/igris/events", params={"client": "desktop"}, timeout=5
                 ).json()
+                entry = self.palette_return
+                state = d.get("palette", {})
+                if entry and state.get("open") != entry[0] and state.get("cancel") != entry[0]:
+                    self.palette_return = None
+                if entry and state.get("cancel") == entry[0]:
+                    self.palette_return = None
+                    api = ctypes.windll.user32
+                    if entry[1] and time.time()-entry[0]<120 and api.GetForegroundWindow()==_hud_window():
+                        api.SetForegroundWindow(ctypes.c_void_p(entry[1]))
                 self.hud_listening = bool(d.get("hud_listening"))
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))

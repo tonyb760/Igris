@@ -291,3 +291,62 @@ def test_cloud_retry_after_timeout(demo_config):
             cloud_request(*args, approved=False)
         assert cloud_request(*args, approved=True) == "Monday"
     assert calls == ["opencode.ai", "opencode.ai"]
+
+
+def test_palette_invalid_and_conflicting_keys(monkeypatch):
+    from igris import quick_actions as qa
+
+    api = Mock()
+    api.RegisterHotKey.return_value = False
+    monkeypatch.setattr(qa.ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    events = qa.Queue()
+    qa.listen(events, "Off", palette="F8")
+    assert "invalid" in events.get_nowait()[1]
+    api.RegisterHotKey.assert_not_called()
+    qa.listen(events, "Off", palette="F10")
+    assert "unavailable" in events.get_nowait()[1]
+    api.RegisterHotKey.assert_called_once_with(None, 2, 0x4006, 121)
+    assert not set(qa.PALETTE_KEYS).intersection(qa.SHORTCUTS)
+
+
+def test_palette_no_selection_or_duplicate_dispatch(monkeypatch):
+    from igris import quick_actions as qa
+
+    api = Mock()
+    stop = qa.threading.Event()
+
+    def message(ptr, *_):
+        ptr._obj.message = 0x312
+        ptr._obj.wParam = 2
+        stop.set()
+        return 1
+
+    api.PeekMessageW.side_effect = message
+    api.GetForegroundWindow.return_value = 45
+    monkeypatch.setattr(qa.ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    q = QuickActions(Mock(), {}, Mock(), None, Mock(), palette=Mock())
+    assert q.worker is None
+    qa.listen(q.events, "I", palette="F9", stop=stop)
+    q.poll()
+    q.poll()
+    q.palette.assert_called_once_with(45)
+    assert api.UnregisterHotKey.call_count == 2
+
+
+def test_palette_reconfigure_and_disable(monkeypatch):
+    from igris import quick_actions as qa
+
+    api = Mock()
+    api.PeekMessageW.return_value = 0
+    api.MsgWaitForMultipleObjects.side_effect = lambda *_: qa.threading.Event().wait(
+        0.01
+    )
+    monkeypatch.setattr(qa.ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    q = QuickActions(Mock(), {"palette_key": "F9"}, Mock(), None, Mock())
+    q.settings["palette_key"] = "F11"
+    q.configure_keys()
+    q.settings["palette_key"] = "Off"
+    q.configure_keys()
+    assert [call.args[-1] for call in api.RegisterHotKey.call_args_list] == [120, 122]
+    assert api.UnregisterHotKey.call_count == 2
+    assert not q.worker.is_alive()

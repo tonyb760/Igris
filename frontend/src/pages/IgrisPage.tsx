@@ -160,7 +160,7 @@ const DEFAULTS: Settings = {
   pauseMs: 3500,
   bargeIn: true,
   orb: 'neural',
-  paletteShortcut: 'KeyJ',
+  paletteShortcut: 'off',
 };
 
 const LOCAL_MODEL = 'qwen3.5:2b';
@@ -570,6 +570,23 @@ export function IgrisPage() {
   }, [rememberHistory]);
   const [draft, setDraft] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
+  const paletteDialog = useRef<HTMLDialogElement>(null);
+  const lastPalette = useRef(0);
+  const activePalette = useRef(0);
+  const openPalette = useCallback((token = 0) => {
+    activePalette.current = token;
+    setPaletteQuery('');
+    setPaletteOpen(true);
+    paletteDialog.current?.querySelector('input')?.focus();
+  }, []);
+  const dismissPalette = (completed = false) => {
+    const token = activePalette.current;
+    activePalette.current = 0;
+    setPaletteOpen(false);
+    if (token) void fetch(`${hub()}/v1/igris/palette?cancel=${token}&completed=${completed}`, {
+      method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
+    }).catch(() => undefined);
+  };
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
@@ -1484,6 +1501,11 @@ export function IgrisPage() {
       fetch(`${hub()}/v1/igris/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
+          const token = d?.palette?.open || 0;
+          if (!onPhone() && document.hasFocus() && token > lastPalette.current && token !== d?.palette?.cancel && Math.abs(Date.now() - token * 1000) < 5000) {
+            lastPalette.current = token;
+            openPalette(token);
+          }
           if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
           if (seq === pilotSeq.current) {
             const p = d?.pilot_on ? d.pilot_status || 'ready' : '';
@@ -1830,14 +1852,17 @@ export function IgrisPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && e.repeat && composerOpen) {
+        e.preventDefault();
+        return;
+      }
       const typing = (e.target as HTMLElement)?.closest('input, textarea, select');
       if (settings.paletteShortcut !== 'off' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === settings.paletteShortcut) {
         e.preventDefault();
-        setPaletteOpen(true);
-        setPaletteQuery('');
+        if (!e.repeat && !paletteOpen) openPalette();
       } else if (paletteOpen && e.key === 'Escape') {
         e.preventDefault();
-        setPaletteOpen(false);
+        dismissPalette();
       } else if (paletteOpen) {
         return;
       } else if (e.code === 'Space' && !typing) {
@@ -2213,7 +2238,7 @@ export function IgrisPage() {
         >
           <Brain size={18} />
         </button>
-        <button className="jv-icon" onClick={() => (setPaletteQuery(''), setPaletteOpen(true))} aria-label="Quick actions" title="Quick actions">
+        <button className="jv-icon" onClick={() => openPalette()} aria-label="Quick actions" title="Quick actions">
           <Keyboard size={18} />
         </button>
         <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings" title="Settings">
@@ -2332,9 +2357,35 @@ export function IgrisPage() {
       )}
 
       {paletteOpen && (
-        <div className="jv-scrim" onClick={() => setPaletteOpen(false)}>
-          <section className="jv-drawer" role="dialog" aria-modal="true" aria-label="Quick actions" onClick={(e) => e.stopPropagation()}>
-            <div className="jv-drawer-head"><h2>Quick actions</h2><button className="jv-icon" onClick={() => setPaletteOpen(false)} aria-label="Close quick actions"><X size={18} /></button></div>
+        <dialog className="jv-scrim ig-palette" aria-label="Quick actions"
+          ref={(dialog) => {
+            paletteDialog.current = dialog;
+            if (dialog && !dialog.open) {
+              dialog.showModal();
+              dialog.querySelector('input')?.focus();
+            }
+          }}
+          onCancel={(event) => { event.preventDefault(); dismissPalette(); }}
+          onClick={() => dismissPalette()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.repeat || event.nativeEvent.isComposing)) {
+              event.preventDefault();
+              return;
+            }
+            const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.jv-reset'));
+            if (!rows.length) return;
+            const index = rows.indexOf(event.target as HTMLButtonElement);
+            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+              event.preventDefault();
+              rows[0].click();
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? rows.length - 1 : index - 1;
+              rows[(next + rows.length) % rows.length].focus();
+            }
+          }}>
+          <section className="jv-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head"><h2>Quick actions</h2><button className="jv-icon" onClick={() => dismissPalette()} aria-label="Close quick actions"><X size={18} /></button></div>
             <input autoFocus aria-label="Search quick actions" value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)} placeholder="Search actions" />
             {[
               { label: 'Ask Igris', run: () => setComposerOpen(true) },
@@ -2347,10 +2398,10 @@ export function IgrisPage() {
               { label: 'Voice settings', run: () => { setSettingsTab('general'); setShowSettings(true); } },
               { label: 'AI models', run: () => { setSettingsTab('models'); setShowSettings(true); } },
             ].filter((item) => item.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())).map((item) => (
-              <button type="button" className="jv-reset" key={item.label} onClick={() => { setPaletteOpen(false); item.run(); }}>{item.label}</button>
+              <button type="button" className="jv-reset" key={item.label} onClick={() => { dismissPalette(true); item.run(); }}>{item.label}</button>
             ))}
           </section>
-        </div>
+        </dialog>
       )}
 
       {composerOpen ? (
@@ -2658,6 +2709,7 @@ export function IgrisPage() {
               <>
             <fieldset>
               <legend>Quick actions shortcut</legend>
+              <small>For Windows-wide access, choose Quick setup and selection from the desktop orb menu.</small>
               <label htmlFor="palette-shortcut">Shortcut while Igris is focused</label>
               <select id="palette-shortcut" value={settings.paletteShortcut} onChange={(e) => update({ paletteShortcut: e.target.value as Settings['paletteShortcut'] })}>
                 <option value="KeyJ">Ctrl + Shift + J</option>
@@ -3348,6 +3400,10 @@ const CSS = `
 
 /* ============ drawers + settings + activity ============ */
 .jv-scrim{position:fixed;inset:0;background:rgba(2,4,12,.58);backdrop-filter:blur(6px);display:flex;justify-content:flex-end;z-index:80;animation:jv-fade .2s ease-out}
+dialog.ig-palette{margin:0;padding:0;border:none;width:100%;height:100%;max-width:none;max-height:none;color:var(--text)}
+.ig-palette input{padding:12px;background:#101930;color:white;border:1px solid var(--line);border-radius:10px}
+.ig-palette .jv-reset{font-size:15px;min-height:38px}
+.ig-palette :focus-visible{outline:2px solid #87eaff;outline-offset:3px}
 .jv-drawer{width:min(420px,100%);height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:24px 24px 28px;background:linear-gradient(180deg,#11172d,#0a0f1f);border-left:1px solid var(--line-strong);box-shadow:-30px 0 80px -30px rgba(0,0,0,.9);animation:jv-slide .25s ease-out;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .jv-drawer-head{display:flex;justify-content:space-between;align-items:center}
 .jv-drawer h2{margin:0;font:600 19px/1.2 "Geist Variable",sans-serif;letter-spacing:-.02em;color:var(--text)}
