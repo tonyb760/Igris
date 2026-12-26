@@ -100,6 +100,7 @@ jobs:
             tests/core/test_config.py \
             tests/core/test_utils.py \
             tests/install/test_windows_prerequisites.py \
+            tests/install/test_isolated_install.py \
             tests/install/test_version_history.py \
             tests/security/test_file_policy.py \
             tests/security/test_ssrf.py \
