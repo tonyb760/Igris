@@ -3702,7 +3702,7 @@ input[type=date].ig-field{color-scheme:dark}
 .jv-tour-dots .done{background:color-mix(in srgb,var(--acc) 45%,transparent)}
 .jv-tour-dots .on{background:linear-gradient(90deg,var(--acc),var(--acc2))}
 .jv-tour-count{color:var(--muted);font-size:12px;letter-spacing:.04em}
-.jv-tour-foot{display:flex;gap:10px;margin-top:8px}
+.jv-tour-foot{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;position:sticky;bottom:0;flex-shrink:0;padding:10px 0;background:var(--panel);z-index:1}
 .jv-tour-foot span{flex:1}
 .jv-tour .jv-reset{padding:0 18px}
 .jv-skills{margin:0;display:flex;flex-direction:column;gap:8px}
