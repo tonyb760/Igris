@@ -136,6 +136,7 @@ type Settings = {
   pauseMs: number; // silence that ends your sentence
   bargeIn: boolean; // talking while Igris speaks interrupts it
   orb: 'neural' | 'classic'; // neural = v3 particle orb (WebGL), classic = filament web
+  paletteShortcut: 'off' | 'KeyJ' | 'KeyL';
 };
 
 const DEFAULTS: Settings = {
@@ -159,6 +160,7 @@ const DEFAULTS: Settings = {
   pauseMs: 3500,
   bargeIn: true,
   orb: 'neural',
+  paletteShortcut: 'KeyJ',
 };
 
 const LOCAL_MODEL = 'qwen3.5:2b';
@@ -568,6 +570,8 @@ export function IgrisPage() {
   }, [rememberHistory]);
   const [draft, setDraft] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (composerOpen) composerRef.current?.focus();
@@ -1827,7 +1831,16 @@ export function IgrisPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest('input, textarea, select');
-      if (e.code === 'Space' && !typing) {
+      if (settings.paletteShortcut !== 'off' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === settings.paletteShortcut) {
+        e.preventDefault();
+        setPaletteOpen(true);
+        setPaletteQuery('');
+      } else if (paletteOpen && e.key === 'Escape') {
+        e.preventDefault();
+        setPaletteOpen(false);
+      } else if (paletteOpen) {
+        return;
+      } else if (e.code === 'Space' && !typing) {
         e.preventDefault();
         onCore();
       } else if (e.key === 'Escape') {
@@ -1885,7 +1898,7 @@ export function IgrisPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, closeHud, composerOpen, onCore, pilot, rightTab, sheet, showSettings]);
+  }, [actions, closeHud, composerOpen, onCore, paletteOpen, pilot, rightTab, settings.paletteShortcut, sheet, showSettings]);
 
   const openSystem = () => {
     if (sheet === 'sys' && rightTab === 'system') {
@@ -2200,6 +2213,9 @@ export function IgrisPage() {
         >
           <Brain size={18} />
         </button>
+        <button className="jv-icon" onClick={() => (setPaletteQuery(''), setPaletteOpen(true))} aria-label="Quick actions" title="Quick actions">
+          <Keyboard size={18} />
+        </button>
         <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings" title="Settings">
           <Settings2 size={18} />
         </button>
@@ -2312,6 +2328,28 @@ export function IgrisPage() {
               {l.text}
             </p>
           ))}
+        </div>
+      )}
+
+      {paletteOpen && (
+        <div className="jv-scrim" onClick={() => setPaletteOpen(false)}>
+          <section className="jv-drawer" role="dialog" aria-modal="true" aria-label="Quick actions" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head"><h2>Quick actions</h2><button className="jv-icon" onClick={() => setPaletteOpen(false)} aria-label="Close quick actions"><X size={18} /></button></div>
+            <input autoFocus aria-label="Search quick actions" value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)} placeholder="Search actions" />
+            {[
+              { label: 'Ask Igris', run: () => setComposerOpen(true) },
+              { label: 'Start or stop listening', run: onCore },
+              { label: 'Talon desktop control', run: () => { setDraft('Turn on Talon mode'); setComposerOpen(true); } },
+              { label: 'Second Brain', run: () => { setRightTab('knowledge'); setSheet('sys'); } },
+              { label: 'Coding Cockpit', run: () => { setRightTab('coding'); setSheet('sys'); } },
+              { label: 'Deep Research', run: () => { setRightTab('research'); setSheet('sys'); } },
+              { label: 'Permission Center', run: () => { setRightTab('permissions'); setSheet('sys'); } },
+              { label: 'Voice settings', run: () => { setSettingsTab('general'); setShowSettings(true); } },
+              { label: 'AI models', run: () => { setSettingsTab('models'); setShowSettings(true); } },
+            ].filter((item) => item.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())).map((item) => (
+              <button type="button" className="jv-reset" key={item.label} onClick={() => { setPaletteOpen(false); item.run(); }}>{item.label}</button>
+            ))}
+          </section>
         </div>
       )}
 
@@ -2618,6 +2656,15 @@ export function IgrisPage() {
               <ModelsPanel />
             ) : (
               <>
+            <fieldset>
+              <legend>Quick actions shortcut</legend>
+              <label htmlFor="palette-shortcut">Shortcut while Igris is focused</label>
+              <select id="palette-shortcut" value={settings.paletteShortcut} onChange={(e) => update({ paletteShortcut: e.target.value as Settings['paletteShortcut'] })}>
+                <option value="KeyJ">Ctrl + Shift + J</option>
+                <option value="KeyL">Ctrl + Shift + L</option>
+                <option value="off">Off</option>
+              </select>
+            </fieldset>
             <fieldset>
               <legend>Theme</legend>
               <div className="jv-swatches">
