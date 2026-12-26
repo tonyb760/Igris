@@ -2016,7 +2016,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
     from igris.server import assistant_tools
 
     if assistant_tools.is_own_echo(last):  # the mic caught Igris (either app)
-        logger.info("Ignored Igris's own voice: %s", last[:80])
+        logger.info("Assistant context processed")
         return
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:
@@ -2094,7 +2094,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
         live = None
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
         yield {"type": "effort", "level": "normal", "round": 0}
-        logger.warning("igris prefetch -> %s", live[:160].replace("\n", " "))
+        logger.warning("Assistant context processed")
         convo.append(
             {
                 "role": "system",
@@ -2493,7 +2493,7 @@ def igris_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespons
                 seen = vision_mode.look(req.image, str(last))
                 if req.events:
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
-                logger.info("Vision mode saw: %s", seen[:160])
+                logger.info("Assistant context processed")
                 messages = vision_mode.with_view(messages, seen)
             for item in reply_events(
                 req.conversation_id, messages, profile=req.profile

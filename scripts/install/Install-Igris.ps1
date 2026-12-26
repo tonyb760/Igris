@@ -72,7 +72,7 @@ trap {
     exit 1
 }
 Write-InstallLog ("Starting Install-Igris.ps1 | SourceDir=$SourceDir | InstallDir=$InstallDir | ConfigDir=$ConfigDir | AppVersion=$AppVersion")
-Write-InstallLog ("Invocation: " + $MyInvocation.Line)
+Write-InstallLog "Installer arguments omitted for privacy"
 $OllamaDefaultModel = "qwen3.5:2b"
 $BrainProviders = [ordered]@{
     opencode = @{ Label = "OpenCode Go"; KeyVar = "OPENCODE_API_KEY"; Default = "deepseek-v4.1-flash" }
