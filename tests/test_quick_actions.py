@@ -350,3 +350,22 @@ def test_palette_reconfigure_and_disable(monkeypatch):
     assert [call.args[-1] for call in api.RegisterHotKey.call_args_list] == [120, 122]
     assert api.UnregisterHotKey.call_count == 2
     assert not q.worker.is_alive()
+
+
+def test_cancel_yields_only_foreground_hud():
+    from igris.igris_desktop import _return_palette_focus
+
+    api = Mock()
+    api.GetForegroundWindow.return_value = 77
+    api.IsIconic.return_value = False
+    api.SetForegroundWindow.return_value = False
+    _return_palette_focus(api, 77, 77)
+    _return_palette_focus(api, 23, 77)
+    api.ShowWindow.assert_not_called()
+    api.SetForegroundWindow.assert_not_called()
+    _return_palette_focus(api, 77, 99)
+    api.ShowWindow.assert_called_once()
+    assert api.ShowWindow.call_args.args[0].value == 77
+    api.SetForegroundWindow.return_value = True
+    _return_palette_focus(api, 77, 99)
+    assert api.ShowWindow.call_count == 1

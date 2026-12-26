@@ -2997,18 +2997,19 @@ def igris_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any]
     return {"ok": True}
 
 
-_palette = {"open":0.0,"cancel":0.0}
+_palette = {"open": 0.0, "cancel": 0.0}
 
 
 @igris_router.post("/v1/igris/palette")
 def palette_event(request: Request, cancel: float = 0, completed: bool = False) -> dict:
     _check(request, json_body=True)
     from igris import phone_link
+
     if not phone_link.is_local(request.headers):
         raise HTTPException(403)
     if cancel:
         if cancel == _palette["open"]:
-            _palette["cancel"] = 0 if completed else cancel
+            _palette["completed" if completed else "cancel"] = cancel
             _palette["open"] = 0
     else:
         _palette["open"] = time.time()

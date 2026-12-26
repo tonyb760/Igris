@@ -1334,6 +1334,19 @@ def _focus_hud(hwnd: int) -> None:
     user32.SetForegroundWindow(hwnd)
 
 
+def _return_palette_focus(api, hud, previous):
+    """Only yield focus when the HUD is still foreground and the source still exists."""
+    if not previous or not hud or previous == hud or api.GetForegroundWindow() != hud:
+        return
+    target = ctypes.c_void_p(previous)
+    if not api.IsWindowVisible(target) or api.IsIconic(target):
+        return
+    if not api.SetForegroundWindow(target) and api.GetForegroundWindow() == hud:
+        # Windows can refuse activation by a background process. Yield the HUD
+        # to the previous window in Z order without injecting input.
+        api.ShowWindow(ctypes.c_void_p(hud), 6)  # SW_MINIMIZE
+
+
 def _close_hud_window() -> None:
     """Close the HUD's Edge app window cleanly (no-op if it isn't open)."""
     hwnd = _hud_window()
@@ -1901,14 +1914,16 @@ class IgrisApp:
 
     def open_palette(self, previous):
         entry = self.palette_return
-        if entry and previous == _hud_window() and time.time()-entry[0] < 120:
+        if entry and previous == _hud_window() and time.time() - entry[0] < 120:
             previous = entry[1]
         try:
-            result = httpx.post(f"{API}/v1/igris/palette",json={},timeout=1,trust_env=False)
+            result = httpx.post(
+                f"{API}/v1/igris/palette", json={}, timeout=1, trust_env=False
+            )
             result.raise_for_status()
-            self.palette_return = (result.json()["open"],previous)
+            self.palette_return = (result.json()["open"], previous)
             open_hud()
-        except (httpx.HTTPError,ValueError,KeyError):
+        except (httpx.HTTPError, ValueError, KeyError):
             open_hud()
 
     def _events(self) -> None:
@@ -1921,13 +1936,14 @@ class IgrisApp:
                 ).json()
                 entry = self.palette_return
                 state = d.get("palette", {})
-                if entry and state.get("open") != entry[0] and state.get("cancel") != entry[0]:
+                if entry and state.get("completed") == entry[0]:
                     self.palette_return = None
                 if entry and state.get("cancel") == entry[0]:
                     self.palette_return = None
-                    api = ctypes.windll.user32
-                    if entry[1] and time.time()-entry[0]<120 and api.GetForegroundWindow()==_hud_window():
-                        api.SetForegroundWindow(ctypes.c_void_p(entry[1]))
+                    if time.time() - entry[0] < 120:
+                        _return_palette_focus(
+                            ctypes.windll.user32, _hud_window(), entry[1]
+                        )
                 self.hud_listening = bool(d.get("hud_listening"))
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))
