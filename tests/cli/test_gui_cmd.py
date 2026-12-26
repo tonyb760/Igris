@@ -14,8 +14,10 @@ from igris.cli import gui_cmd
 
 
 def test_gui_custom_ports_use_project_root_and_same_origin_proxy(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    # Restoring the entire Windows environment drops empty Git config values.
+    monkeypatch.setenv("VITE_API_URL", "http://stale.example")
     frontend = tmp_path / "frontend"
     frontend.mkdir()
     process = mock.Mock(spec=subprocess.Popen)
@@ -40,7 +42,6 @@ def test_gui_custom_ports_use_project_root_and_same_origin_proxy(
             gui_cmd, "_wait_for_port", return_value=True
         ) as wait_for_port,
         mock.patch.object(gui_cmd.webbrowser, "open") as open_browser,
-        mock.patch.dict(os.environ, {"VITE_API_URL": "http://stale.example"}),
     ):
         result = CliRunner().invoke(
             gui_cmd.gui,
