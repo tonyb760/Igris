@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import io
+import json
 import logging
 import os
 import re
@@ -185,6 +186,55 @@ def _untrusted(source: str, data: Any) -> dict[str, Any]:
 
 
 # -- memory --------------------------------------------------------------------
+
+
+def project_facts(
+    project: str, action: str, ident: str, fact: str, days: int
+) -> list[dict]:
+    """Local-only project facts. Never included by memory_facts or tool recall."""
+    from uuid import uuid4
+
+    project = project.strip()
+    fact = " ".join(fact.split())
+    if not project or looks_secret(project) or action not in ("list", "save", "forget"):
+        raise ValueError("Invalid project or action.")
+    if action == "save" and (
+        not fact or looks_secret(fact) or days not in (0, 7, 30, 90)
+    ):
+        raise ValueError("Enter a non-secret fact and a valid retention period.")
+    prefix = "project-fact:v1:"
+    now = time.time()
+    with _lock, db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        rows = {}
+        for key, raw in con.execute(
+            "SELECT k,v FROM kv WHERE k GLOB ?", (prefix + "*",)
+        ).fetchall():
+            row = json.loads(raw)
+            if row["expires"] and row["expires"] <= now:
+                con.execute("DELETE FROM kv WHERE k=?", (key,))
+            elif row["project"] == project:
+                rows[key[len(prefix) :]] = row
+        if (ident or action == "forget") and ident not in rows:
+            raise ValueError("Fact missing or expired. Review the project again.")
+        if action == "forget":
+            con.execute("DELETE FROM kv WHERE k=?", (prefix + ident,))
+            del rows[ident]
+        elif action == "save":
+            if not ident and len(rows) >= 200:
+                raise ValueError("Project full. Forget an old fact first.")
+            ident = ident or uuid4().hex
+            rows[ident] = {
+                "project": project,
+                "fact": fact,
+                "days": days,
+                "expires": now + days * 86400 if days else 0,
+            }
+            con.execute(
+                "INSERT OR REPLACE INTO kv(k,v) VALUES (?,?)",
+                (prefix + ident, json.dumps(rows[ident])),
+            )
+        return [dict(row, id=k) for k, row in rows.items()]
 
 
 def memory_facts(limit: int = 40) -> list[str]:

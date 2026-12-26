@@ -113,6 +113,7 @@ jobs:
             tests/test_owner_lock.py \
             tests/test_pilot_mode.py \
             tests/test_quick_actions.py \
+            tests/test_project_facts.py \
             tests/test_talon_accuracy.py \
             tests/test_desktop_server_restart.py \
             tests/test_desktop_voice_history.py \
