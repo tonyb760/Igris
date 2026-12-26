@@ -200,3 +200,24 @@ def test_hotwords_reach_the_model_only_when_set(monkeypatch):
         monkeypatch.setenv("IGRIS_STT_HOTWORDS", " Igris, OmniRoute ")
         backend.transcribe(b"x")
         assert mock_model.transcribe.call_args.kwargs["hotwords"] == "Igris, OmniRoute"
+
+
+@pytest.mark.parametrize("device", ["auto", "cuda"])
+def test_missing_cublas_during_lazy_decode(device):
+    def unavailable():
+        raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+        yield
+
+    backend = FasterWhisperBackend(device=device)
+    backend._model = MagicMock()
+    backend._model.transcribe.return_value = unavailable(), MagicMock()
+    with patch("igris.speech.faster_whisper.WhisperModel") as factory:
+        factory.return_value.transcribe.return_value = [], MagicMock()
+        if device == "cuda":
+            with pytest.raises(RuntimeError, match="cublas"):
+                backend.transcribe(b"fixture")
+            factory.assert_not_called()
+        else:
+            backend.transcribe(b"fixture")
+            factory.assert_called_once_with("base", device="cpu", compute_type="int8")
+            assert backend._model is factory.return_value

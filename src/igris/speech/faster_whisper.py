@@ -122,8 +122,22 @@ class FasterWhisperBackend(SpeechBackend):
                 if hotwords := os.environ.get("IGRIS_STT_HOTWORDS", "").strip():
                     kwargs["hotwords"] = hotwords  # names Whisper mishears
 
-                segments_iter, info = model.transcribe(tmp.name, **kwargs)
-                segments_list = list(segments_iter)
+                try:
+                    segments_iter, info = model.transcribe(tmp.name, **kwargs)
+                    segments_list = list(segments_iter)
+                except RuntimeError as exc:
+                    # CTranslate2 can discover a GPU but fail on the first lazy decode.
+                    if self._device != "auto" or "cublas" not in str(exc).lower():
+                        raise
+                    logger.warning(
+                        "cuBLAS unavailable during automatic speech setup. Using CPU."
+                    )
+                    cpu = WhisperModel(
+                        self._model_size, device="cpu", compute_type="int8"
+                    )
+                    segments_iter, info = cpu.transcribe(tmp.name, **kwargs)
+                    segments_list = list(segments_iter)
+                    self._model = cpu
             finally:
                 try:
                     os.unlink(tmp.name)
