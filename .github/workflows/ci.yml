@@ -112,6 +112,7 @@ jobs:
             tests/speech/test_voice_io.py \
             tests/test_owner_lock.py \
             tests/test_pilot_mode.py \
+            tests/test_installed_apps.py \
             tests/test_quick_actions.py \
             tests/test_project_facts.py \
             tests/test_talon_accuracy.py \

@@ -80,7 +80,13 @@ _CMD = re.compile(
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _NUM = re.compile(r"#(\d+)")
 _SITE = re.compile(r"^(https?://|www\.)|^[\w-]+(\.[\w-]+)+(/\S*)?$")
-_OPEN_ERRORS = ("Tool failed:", "Denied:", "Guest profile:", "Owner lock")
+_OPEN_ERRORS = (
+    "Which app do you mean?",
+    "Tool failed:",
+    "Denied:",
+    "Guest profile:",
+    "Owner lock",
+)
 _CHANGES = {"open"}  # a new window: its controls must be read before going on
 _WINDOW = re.compile(r'"window":\s*"((?:[^"\\]|\\.)*)"')
 
@@ -412,7 +418,7 @@ def _do(  # noqa: ANN001
             time.sleep(min(0.1, max(0.0, end - time.time())))
         return f"waited {a['ms']} ms"
     if cmd == "open":
-        if _SITE.match(a["text"]):
+        if _SITE.match(a["text"]) and not a["text"].lower().endswith(".exe"):
             return run_tool(conv, "open_website", {"url_or_search": a["text"]}, said)
         return run_tool(conv, "open_app", {"name": a["text"]}, said)
     if cmd == "click":
@@ -454,7 +460,7 @@ def _focus_message(result: str) -> str:
 
 def _opened_name(text: str) -> str:
     """What to read after an open: an app, or a site's browser window ("example")."""
-    if _SITE.match(text):
+    if _SITE.match(text) and not text.lower().endswith(".exe"):
         return re.sub(r"^(https?://)?(www\.)?", "", text).split(".")[0]
     return text
 
