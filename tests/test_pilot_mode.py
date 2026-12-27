@@ -728,3 +728,56 @@ def test_listen_voice_commands_toggle_events_state():
     assert b._LISTEN["on"] is False and b._LISTEN["at"] > 0
     assert "listening" in b._instant("t", "start listening").lower()
     assert b._LISTEN["on"] is True
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_talon_stream_worker_switch_releases_lock(monkeypatch, close):
+    import contextvars
+
+    calls, tool = _setup(monkeypatch, [], {"open_app": "Tool failed: access denied"})
+    task = p.run("demo", "open Notepad and type sample", tool)
+    assert contextvars.Context().run(next, task) == "Tool failed: access denied"
+    assert p._INPUT_STOP.get() is None
+    if close:
+        contextvars.Context().run(task.close)
+    else:
+        assert contextvars.Context().run(list, task) == []
+    assert not p._RUN.locked()
+    assert p._ACTIVE_STOP is None
+    assert calls == [("open_app", {"name": "Notepad"})]
+    _, retry = _setup(monkeypatch, [])
+    assert list(p.run("demo", "open Calculator", retry)) == [{"type": "silent"}]
+
+
+def test_notepad_uses_system_launcher_without_retry(monkeypatch):
+    from igris.server import pc_control
+
+    launched = []
+    monkeypatch.setattr(pc_control, "_running", lambda name: None)
+    monkeypatch.setattr(
+        pc_control, "_notepad_path", lambda: r"C:\Windows\System32\notepad.exe"
+    )
+
+    def refused(path):
+        launched.append(path)
+        raise PermissionError("Access denied")
+
+    monkeypatch.setattr(pc_control.os, "startfile", refused, raising=False)
+    answer = pc_control.run("open_app", {"name": "Notepad"}, "open Notepad")
+    assert answer.startswith("Tool failed:")
+    assert launched == [r"C:\Windows\System32\notepad.exe"]
+
+
+def test_notepad_missing_window_stops_before_typing(monkeypatch):
+    calls, tool = _setup(monkeypatch, ['type "demo"'])
+    monkeypatch.setattr(p.time, "sleep", lambda _: None)
+
+    def unavailable(conv, name, args, said):
+        if name == "desktop_elements":
+            assert args["app"] == "Notepad"
+            return "Window missing"
+        return tool(conv, name, args, said)
+
+    out = list(p.run("demo", "open Notepad and type demo", unavailable))
+    assert "verify the Notepad" in out[0]
+    assert calls == [("open_app", {"name": "Notepad"})]

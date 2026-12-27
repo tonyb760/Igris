@@ -11,6 +11,7 @@ browser to leak data to an attacker's URL.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
@@ -195,6 +196,15 @@ _ALIASES = {
 # -- helpers -------------------------------------------------------------------
 
 
+def _notepad_path() -> str:
+    """Resolve the Windows launcher independently of PATH and app aliases."""
+    folder = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(folder, len(folder))
+    if not 0 < length < len(folder):
+        raise OSError("Could not locate the Windows system directory")
+    return str(Path(folder.value) / "notepad.exe")
+
+
 def _start_menu_shortcuts() -> dict[str, Path]:
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData"))
@@ -308,7 +318,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if key in _ALIASES:
             if reason := input_cancel_reason():
                 return reason
-            os.startfile(_ALIASES[key])  # noqa: S606 -- fixed allow-list target
+            if key == "notepad":
+                try:
+                    os.startfile(_notepad_path())  # noqa: S606
+                except OSError:
+                    return "Tool failed: Windows could not open Notepad. Check its installation and permissions."
+            else:
+                os.startfile(_ALIASES[key])  # noqa: S606 -- fixed allow-list target
             return f"Opened {target}."
         lnks = _start_menu_shortcuts()
         hit = lnks.get(key) or next((p for n, p in lnks.items() if key in n), None)

@@ -80,6 +80,7 @@ _CMD = re.compile(
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _NUM = re.compile(r"#(\d+)")
 _SITE = re.compile(r"^(https?://|www\.)|^[\w-]+(\.[\w-]+)+(/\S*)?$")
+_OPEN_ERRORS = ("Tool failed:", "Denied:", "Guest profile:", "Owner lock")
 _CHANGES = {"open"}  # a new window: its controls must be read before going on
 _WINDOW = re.compile(r'"window":\s*"((?:[^"\\]|\\.)*)"')
 
@@ -274,6 +275,8 @@ def _screen(conv: str, run_tool, opened: str = "", settle: bool = True) -> str: 
         if _WINDOW.search(got):
             return _plain(got)
         time.sleep(0.15)
+    if opened.casefold() == "notepad":
+        return ""
     return _plain(
         run_tool(
             conv,
@@ -530,15 +533,34 @@ def _label(cmd: str, a: dict[str, Any]) -> str:
     return "" if cmd == "type" else a.get("text", "")
 
 
-def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915  -> Iterator[str]
+def run(conv: str, said: str, run_tool=None):  # noqa: ANN001
     """Do the request, yielding what Igris says. Ends on done, Esc twice or a nudge."""
+    if not _RUN.acquire(blocking=False):
+        yield "I'm already driving. Press Esc twice to stop me first."
+        return
+    try:
+        # StreamingResponse can advance each frame in a different worker context.
+        # Keep cancellation local to this iterator and reset it in its own context.
+        ctx = contextvars.copy_context()
+        steps = _drive(conv, said, run_tool)
+        try:
+            while True:
+                try:
+                    frame = ctx.run(next, steps)
+                except StopIteration:
+                    return
+                yield frame
+        finally:
+            ctx.run(steps.close)
+    finally:
+        _RUN.release()
+
+
+def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
     from igris.server import desktop_control, igris_brain
 
     global _ACTIVE_STOP
     run_tool = run_tool or igris_brain._run_tool
-    if not _RUN.acquire(blocking=False):
-        yield "I'm already driving. Press Esc twice to stop me first."
-        return
     stop = _Stop()
     _ACTIVE_STOP = stop
     input_token = _INPUT_STOP.set(stop)
@@ -600,6 +622,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 yield finish(stop.why, "stopped")
                 set_on(False)
                 return
+            if result.startswith(_OPEN_ERRORS):
+                yield from spoken(result, "stopped")
+                return
             ok = not re.match(r"I couldn't|That isn't|Nothing to", result)
             done_lines.append(f'open "{first[1]}" -> {result[:160]}')
             if result.startswith(_FOCUS_REFUSED):
@@ -623,7 +648,13 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         for _ in range(ROUNDS):
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
-            screen, opened = _screen(conv, run_tool, opened, settle=settle_next), ""
+            screen = _screen(conv, run_tool, opened, settle=settle_next)
+            if opened.casefold() == "notepad" and not _WINDOW.search(screen):
+                yield from spoken(
+                    "I couldn't verify the Notepad window, so I stopped.", "stopped"
+                )
+                return
+            opened = ""
             settle_next = False
             # Act in the window just read, even if another one jumps in front meanwhile.
             m = _WINDOW.search(screen)
@@ -700,6 +731,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                         "waiting for your yes",
                     )
                     return
+                if cmd == "open" and result.startswith((*_OPEN_ERRORS, "I couldn't")):
+                    yield from spoken(result, "stopped")
+                    return
                 if cmd in _CHANGES:
                     opened = _opened_name(a["text"])
                     break  # look at the new screen before going on
@@ -716,8 +750,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 stalled_rounds += 1
                 if stalled_rounds >= 2:
                     yield from spoken(
-                        "Talon's model stopped responding, so I stopped. "
-                        "Try again.",
+                        "Talon's model stopped responding, so I stopped. Try again.",
                         "stopped",
                     )
                     return
@@ -763,7 +796,6 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         if STATE["on"]:  # still armed: the idle clock starts after the run
             STATE["at"] = time.time()
             STATE["took"] = STATE["at"] - started
-        _RUN.release()
 
 
 if __name__ == "__main__":  # self-check of the command parser
