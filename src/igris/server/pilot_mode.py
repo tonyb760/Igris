@@ -488,6 +488,7 @@ class _Stop:
         self.why = ""
         self.quiet_until = 0.0  # our own Esc presses don't count
         self.cursor: tuple[int, int] | None = None
+        self.keep_on = False  # voice corrections stop the run but keep Talon armed
         self._done = threading.Event()
 
     @staticmethod
@@ -597,6 +598,24 @@ def set_on(on: bool) -> str:
             "Talon mode on. Tell me what to do on your PC. Press Esc twice to stop me."
         )
     return "Talon mode off."
+
+
+def cancel_active(
+    reason: str = "Voice cancellation.", *, keep_on: bool = False
+) -> bool:
+    """Signal the active Talon run to stop.
+
+    Unlike set_on(False), this does not disarm Talon mode by itself; ``keep_on``
+    also prevents stop branches from turning the mode off (used for voice
+    corrections that immediately queue the corrected instruction).
+    """
+    stop = _ACTIVE_STOP
+    if stop is not None and not stop.why:
+        stop.why = reason
+        if keep_on:
+            stop.keep_on = True
+        return True
+    return False
 
 
 def active() -> bool:
@@ -1384,7 +1403,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
             result = _do(conv, "open", {"text": first[1]}, said, stop, run_tool, "")
             if stop.why:
                 yield finish(stop.why, "stopped")
-                set_on(False)
+                if not getattr(stop, "keep_on", False):
+                    set_on(False)
                 return
             pending = _draft_reply(conv, result)
             if pending:
@@ -1437,7 +1457,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     return
                 if stop.why:
                     message = finish(stop.why, "stopped")
-                    set_on(False)
+                    if not getattr(stop, "keep_on", False):
+                        set_on(False)
                     yield message
                     return
             if _is_blocked_result(screen):
@@ -1641,7 +1662,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     break  # look at the new screen before going on
             if stop.why:
                 message = finish(stop.why, "stopped")
-                set_on(False)  # an explicit stop disarms Talon and hides its pill
+                if not getattr(stop, "keep_on", False):
+                    set_on(False)  # an explicit stop disarms Talon and hides its pill
                 yield message
                 return
             if look_again:

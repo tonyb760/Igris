@@ -2733,6 +2733,20 @@ def igris_pilot(request: Request, on: bool) -> dict[str, Any]:
     return {"say": _pilot(on), "on": pilot_mode.STATE["on"]}
 
 
+class _PilotCancelRequest(BaseModel):
+    reason: str = Field(default="Voice cancellation.", max_length=200)
+
+
+@igris_router.post("/v1/igris/pilot/cancel")
+def igris_pilot_cancel(req: _PilotCancelRequest, request: Request) -> dict[str, Any]:
+    """Stop the current Talon run without disarming mode (voice correction path)."""
+    _check(request, json_body=True)
+    from igris.server import pilot_mode
+
+    stopped = pilot_mode.cancel_active(req.reason, keep_on=True)
+    return {"stopped": stopped, "on": pilot_mode.STATE["on"]}
+
+
 @igris_router.post("/v1/igris/sentinel")
 def igris_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
     """Settings switch between the orb and the humanoid Sentinel look."""
