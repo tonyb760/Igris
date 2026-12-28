@@ -1338,6 +1338,22 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
             except Exception as exc:
                 logger.warning("PC action %s failed: %s", draft["action"], exc)
                 result = f"That didn't work: {exc}"
+            if isinstance(result, dict) and "confirm" in result:
+                _DRAFTS[conv] = {
+                    "ts": time.time(),
+                    "kind": "pc",
+                    "mod": mod.__name__,
+                    "say": result["confirm"],
+                    "action": result.get("action", draft["action"]),
+                    "args": result.get("args") or {},
+                }
+                log_action(
+                    conv,
+                    f"approved:{draft['action']}",
+                    draft["args"],
+                    result["confirm"],
+                )
+                return str(result["confirm"])
             log_action(conv, f"approved:{draft['action']}", draft["args"], result)
             return result
         if _NO.match(last):

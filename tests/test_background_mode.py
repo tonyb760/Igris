@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -1254,3 +1255,163 @@ def test_background_replace_command_passes_explicit_replace_flag():
             },
         )
     ]
+
+
+
+def _replacement_setup(monkeypatch, value="previous text"):
+    _no_physical_input(monkeypatch)
+    target = d._El(
+        "Text Editor", "Edit", 100, 100, False, eid="el-editor", patterns=("value",)
+    )
+    vp = _Value(value=value)
+    control = _Ctrl(patterns={10002: vp})
+    win = _windows_setup(monkeypatch, target, control)
+    return target, vp, control, win
+
+
+def _request_replacement(text):
+    return d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": text,
+            "replace": True,
+        },
+        "",
+    )
+
+
+def test_replacement_approval_rejects_content_changed_before_approval(monkeypatch):
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    old = "old confidential contents 445566"
+    vp.Value = old
+    result = _request_replacement("replacement text")
+    assert isinstance(result, dict) and "confirm" in result
+    assert old not in str(result)
+    approval = result["args"]["approval"]
+    assert isinstance(approval, dict)
+    assert old not in repr(approval)
+
+    vp.Value = "different contents after approval request"
+    stale = d.execute("type", result["args"])
+    assert isinstance(stale, dict) and "confirm" in stale
+    assert "contents changed" in stale["confirm"].lower()
+    assert vp.calls == []
+    assert stale["args"]["approval"]["content"] != approval["content"]
+
+    # A fresh approval bound to the new content executes once.
+    fresh = d.execute("type", stale["args"])
+    assert "verified" in fresh.lower()
+    assert vp.calls == [("set_value", "replacement text")]
+
+
+def test_replacement_approval_rejects_content_cleared_before_approval(monkeypatch):
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    vp.Value = "contents that will be cleared"
+    result = _request_replacement("fresh text")
+    assert isinstance(result, dict) and "confirm" in result
+    vp.Value = ""
+    stale = d.execute("type", result["args"])
+    assert isinstance(stale, dict) and "confirm" in stale
+    assert "contents changed" in stale["confirm"].lower()
+    assert "now empty" in stale["confirm"].lower()
+    assert vp.calls == []
+
+    fresh = d.execute("type", stale["args"])
+    assert "verified" in fresh.lower()
+    assert vp.calls == [("set_value", "fresh text")]
+
+
+def test_replacement_approval_rejects_target_control_replaced(monkeypatch):
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    result = _request_replacement("new text")
+    assert isinstance(result, dict) and "confirm" in result
+
+    replacement_vp = _Value(value="previous text")
+    replacement_ctrl = _Ctrl(patterns={10002: replacement_vp})
+    monkeypatch.setattr(d, "_find_live_control", lambda w, t: replacement_ctrl)
+    stale = d.execute("type", result["args"])
+    assert isinstance(stale, dict) and "confirm" in stale
+    assert "control changed" in stale["confirm"].lower()
+    assert vp.calls == [] and replacement_vp.calls == []
+    assert stale["args"]["approval"]["control"] != result["args"]["approval"]["control"]
+
+    fresh = d.execute("type", stale["args"])
+    assert "verified" in fresh.lower()
+    assert replacement_vp.calls == [("set_value", "new text")]
+
+
+def test_replacement_approval_rejects_target_window_replaced(monkeypatch):
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    result = _request_replacement("new text")
+    assert isinstance(result, dict) and "confirm" in result
+
+    new_win = NS(NativeWindowHandle=8, Name="Untitled - Notepad")
+    monkeypatch.setattr(d, "_background_window", lambda app: (new_win, ""))
+    stale = d.execute("type", result["args"])
+    assert isinstance(stale, dict) and "confirm" in stale
+    assert "window changed" in stale["confirm"].lower()
+    assert vp.calls == []
+    assert stale["args"]["approval"]["window"] != result["args"]["approval"]["window"]
+
+    fresh = d.execute("type", stale["args"])
+    assert "verified" in fresh.lower()
+    assert vp.calls == [("set_value", "new text")]
+
+
+def test_replacement_approval_rejects_missing_and_expired_approval(monkeypatch):
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    result = _request_replacement("new text")
+    assert isinstance(result, dict) and "confirm" in result
+
+    missing = dict(result["args"])
+    missing.pop("approval", None)
+    stale = d.execute("type", missing)
+    assert isinstance(stale, dict) and "confirm" in stale
+    assert "invalid or rejected" in stale["confirm"].lower()
+    assert vp.calls == []
+
+    expired_args = dict(result["args"])
+    expired_args["approval"] = dict(result["args"]["approval"])
+    expired_args["approval"]["at"] = 1.0
+    expired = d.execute("type", expired_args)
+    assert isinstance(expired, dict) and "confirm" in expired
+    assert "expired" in expired["confirm"].lower()
+    assert vp.calls == []
+
+    fresh = d.execute("type", expired["args"])
+    assert "verified" in fresh.lower()
+    assert vp.calls == [("set_value", "new text")]
+
+
+def test_rejected_replacement_approval_is_cancelled_and_stale_approval_redrafts(
+    monkeypatch,
+):
+    from igris.server import igris_brain as b
+
+    target, vp, control, win = _replacement_setup(monkeypatch)
+    result = _request_replacement("new text")
+    assert isinstance(result, dict) and "confirm" in result
+    draft = {
+        "ts": time.time(),
+        "kind": "pc",
+        "mod": "igris.server.desktop_control",
+        "say": result["confirm"],
+        "action": "type",
+        "args": result["args"],
+    }
+    assert b._approved("t", draft, "no") == "Okay, cancelled."
+    assert vp.calls == []
+
+    monkeypatch.setattr(b, "log_action", lambda *a, **k: None)
+    monkeypatch.setattr(b, "_DRAFTS", {})
+    vp.Value = "changed before approval"
+    reply = b._approved("t", draft, "yes")
+    assert isinstance(reply, str) and "contents changed" in reply.lower()
+    assert "t" in b._DRAFTS and vp.calls == []
+
+    fresh = b._approved("t", b._DRAFTS.pop("t"), "yes")
+    assert isinstance(fresh, str) and "verified" in fresh.lower()
+    assert vp.calls == [("set_value", "new text")]

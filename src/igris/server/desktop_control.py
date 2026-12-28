@@ -2210,6 +2210,172 @@ def _looks_like_main_text_field(target: _El, win: Any) -> bool:
         return False
 
 
+_BACKGROUND_APPROVAL_TTL_S = 120
+
+
+def _text_fingerprint(text: str) -> str:
+    """Fingerprint normalized text without retaining or logging its contents."""
+    return hashlib.sha256(_norm_text(text).encode("utf-8")).hexdigest()[:32]
+
+
+def _background_window_fingerprint(win: Any) -> str:
+    hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+    if hwnd <= 0:
+        raw = f"instance:{id(win)}"
+    else:
+        pid = _window_pid(hwnd)
+        raw = f"{hwnd}:{pid}:{_process_start(pid)}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _background_control_fingerprint(control: Any, target: _El) -> str:
+    rid: Any = None
+    try:
+        getter = getattr(control, "GetRuntimeId", None)
+        if callable(getter):
+            value = getter()
+            if value:
+                rid = tuple(str(x) for x in value)
+    except Exception:  # noqa: BLE001 - provider identity unavailable
+        rid = None
+    auto_id = ""
+    for attr in ("AutomationId", "CachedAutomationId"):
+        try:
+            value = getattr(control, attr, None)
+        except Exception:  # noqa: BLE001
+            value = None
+        if value:
+            auto_id = str(value)
+            break
+    kind = str(getattr(control, "ControlTypeName", "") or "")
+    name = str(getattr(control, "Name", "") or "")
+    try:
+        r = control.BoundingRectangle
+        rect: Any = [int(r.left), int(r.top), int(r.right), int(r.bottom)]
+    except Exception:  # noqa: BLE001
+        rect = None
+    # Tests/synthetic providers without UIA identity still bind to the exact
+    # object; real UIA controls use their stable runtime/automation identity.
+    instance = "" if (rid or auto_id) else hex(id(control))
+    parts = [
+        rid,
+        auto_id,
+        instance,
+        kind,
+        name,
+        rect,
+        target.eid,
+        target.type,
+        target.name,
+        target.x,
+        target.y,
+        target.password,
+    ]
+    return "ctl-" + hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
+
+
+def _replacement_approval(
+    win: Any, target: _El, control: Any, existing: str
+) -> dict[str, Any]:
+    return {
+        "content": _text_fingerprint(existing),
+        "window": _background_window_fingerprint(win),
+        "control": _background_control_fingerprint(control, target),
+        "at": time.time(),
+    }
+
+
+def _approval_problem(
+    approval: Any,
+    *,
+    existing: str,
+    win: Any,
+    target: _El,
+    control: Any,
+) -> str:
+    if not isinstance(approval, dict):
+        return "rejected"
+    try:
+        at = float(approval.get("at"))
+    except (TypeError, ValueError):
+        return "rejected"
+    now = time.time()
+    if at <= 0 or at > now + 5 or now - at > _BACKGROUND_APPROVAL_TTL_S:
+        return "expired"
+    if approval.get("window") != _background_window_fingerprint(win):
+        return "window"
+    if approval.get("control") != _background_control_fingerprint(control, target):
+        return "control"
+    if approval.get("content") != _text_fingerprint(existing):
+        return "content"
+    return ""
+
+
+def _replacement_confirmation(
+    win: Any,
+    app: str,
+    args: dict[str, Any],
+    target: _El,
+    control: Any,
+    field: str,
+    existing: str,
+    text: str,
+    *,
+    problem: str = "",
+) -> dict[str, Any]:
+    label = target.name or field or win.Name
+    payload: dict[str, Any] = {
+        "background": True,
+        "app": app,
+        "text": text,
+        "replace": True,
+        "approval": _replacement_approval(win, target, control, existing),
+    }
+    if args.get("id") is not None:
+        payload["id"] = args["id"]
+    if args.get("element_id"):
+        payload["element_id"] = str(args["element_id"])
+    if field:
+        payload["field"] = field
+    elif target.eid:
+        payload["element_id"] = target.eid
+    elif target.name:
+        payload["field"] = target.name
+    reason = {
+        "content": (
+            "The field contents changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "window": (
+            "The target window changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "control": (
+            "The target control changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "expired": (
+            "The earlier replacement approval expired, so I need fresh confirmation. "
+        ),
+        "rejected": (
+            "The earlier replacement approval was invalid or rejected, so I need "
+            "fresh confirmation. "
+        ),
+    }.get(problem, "")
+    return {
+        "confirm": (
+            f"{reason}“{label}” already contains text in {win.Name}. Say yes to "
+            "replace its current contents in the background, or cancel; otherwise "
+            "use visible Talon mode."
+            if _norm_text(existing) != ""
+            else f"{reason}“{label}” is now empty in {win.Name}. Say yes to enter "
+            "the text in the background, or cancel; otherwise use visible Talon mode."
+        ),
+        "action": "type",
+        "args": payload,
+    }
+
+
 def _background_type(
     win: Any, app: str, args: dict[str, Any], confirmed: bool = False
 ) -> Any:
@@ -2305,39 +2471,47 @@ def _background_type(
             "change it in the background. " + _BACKGROUND_PATTERN_HINTS
         )
     replace = args.get("replace") is True
-    if _norm_text(existing) != "":
-        if not replace:
+    has_existing = _norm_text(existing) != ""
+    if not confirmed:
+        if has_existing:
+            if not replace:
+                return (
+                    f"“{label}” already contains text in {win.Name}. I won't overwrite "
+                    "existing content without explicit replacement intent; ask me to "
+                    "replace it, or use visible Talon mode. "
+                    + _BACKGROUND_PATTERN_HINTS
+                )
+            return _replacement_confirmation(
+                win, app, args, target, control, field, existing, text
+            )
+    else:
+        if replace:
+            problem = _approval_problem(
+                args.get("approval"),
+                existing=existing,
+                win=win,
+                target=target,
+                control=control,
+            )
+            if problem:
+                return _replacement_confirmation(
+                    win,
+                    app,
+                    args,
+                    target,
+                    control,
+                    field,
+                    existing,
+                    text,
+                    problem=problem,
+                )
+        elif has_existing:
             return (
                 f"“{label}” already contains text in {win.Name}. I won't overwrite "
                 "existing content without explicit replacement intent; ask me to "
-                "replace it, or use visible Talon mode. " + _BACKGROUND_PATTERN_HINTS
+                "replace it, or use visible Talon mode. "
+                + _BACKGROUND_PATTERN_HINTS
             )
-        if not confirmed:
-            payload: dict[str, Any] = {
-                "background": True,
-                "app": app,
-                "text": text,
-                "replace": True,
-            }
-            if args.get("id") is not None:
-                payload["id"] = args["id"]
-            if args.get("element_id"):
-                payload["element_id"] = str(args["element_id"])
-            if field:
-                payload["field"] = field
-            elif target.eid:
-                payload["element_id"] = target.eid
-            elif target.name:
-                payload["field"] = target.name
-            return {
-                "confirm": (
-                    f"“{label}” already contains text in {win.Name}. Say yes to "
-                    "replace its contents in the background, or cancel; otherwise "
-                    "use visible Talon mode."
-                ),
-                "action": "type",
-                "args": payload,
-            }
     fg_before = _foreground_window()
     if not fg_before:
         return (
@@ -2373,7 +2547,6 @@ def _background_type(
         f"Windows accepted the background input into {label}, but the resulting "
         "text did not match. Please check the field."
     )
-
 
 def _background_scroll(win: Any, direction: str) -> str:
     if reason := _background_cancel():
