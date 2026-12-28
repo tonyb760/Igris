@@ -1712,7 +1712,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         ),
         lambda m: (
             "desktop_keys",
-            {"keys": "page" + m.group(3).lower(), "app": "Edge"},
+            {"keys": "page" + m.group(3).lower(), "app": ""},
         ),
     ),
     (
@@ -1723,9 +1723,11 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "ctrl+tab"
                 if m.group(4).lower() == "next"
                 else "ctrl+shift+tab",
-                "app": "Edge",
+                "app": "",
             },
-        ),
+        )
+        if _active_window_supports("tab")
+        else None,
     ),
     (
         re.compile(r"go (back|forward)( a page| one page)?|(previous|next) page", re.I),
@@ -1735,9 +1737,11 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "alt+left"
                 if (m.group(1) or m.group(3)).lower() in ("back", "previous")
                 else "alt+right",
-                "app": "Edge",
+                "app": "",
             },
-        ),
+        )
+        if _active_window_supports("nav")
+        else None,
     ),
     (
         re.compile(
@@ -1795,8 +1799,30 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
+def _active_window_supports(kind: str) -> bool:
+    """Whether the active window supports browser-tab/navigation key shortcuts."""
+    try:
+        from igris.server import desktop_control
+
+        info = desktop_control.active_window_info()
+    except Exception:  # noqa: BLE001 - non-Windows/tests
+        return False
+    return bool(
+        info.get("is_browser" if kind == "tab" else "navigation_supported")
+    )
+
+
 def _instant(conv: str, said: str) -> str | None:
     text = _FILLER.sub("", said.strip())
+    try:
+        from igris.server import pilot_mode
+
+        # Talon's deterministic executor owns these commands while Talon is on
+        # (cursor feedback, active-window checks and permission-draft wording).
+        if pilot_mode.active() and pilot_mode._fast_command(text):
+            return None
+    except Exception:  # noqa: BLE001 - instant commands still work without Talon
+        pass
     for pat, act in _INSTANT:
         m = pat.fullmatch(text)
         if not m:
@@ -3221,18 +3247,19 @@ if __name__ == "__main__":  # quick self-check of the confirmation rules
     _run_tool = lambda conv, name, args, said="": (  # noqa: E731
         f"{name} {json.dumps(args, sort_keys=True)}"
     )
+    _active_window_supports = lambda kind: True  # noqa: E731 - routing only
     routes = {
         "Igris, what's the time?": "It's",
         "set volume to 40%": 'media_control {"action": "set_volume", "level": 40}',
         "volume down please": 'media_control {"action": "volume_down"}',
         "Next song.": 'media_control {"action": "next"}',
         "pause": 'media_control {"action": "play_pause"}',
-        "Scroll down a bit.": 'desktop_keys {"app": "Edge", "keys": "pagedown"}',
-        "page up": 'desktop_keys {"app": "Edge", "keys": "pageup"}',
-        "Switch to the previous tab.": 'desktop_keys {"app": "Edge", "keys": "ctrl+shift+tab"}',
-        "next tab": 'desktop_keys {"app": "Edge", "keys": "ctrl+tab"}',
-        "Go back": 'desktop_keys {"app": "Edge", "keys": "alt+left"}',
-        "next page": 'desktop_keys {"app": "Edge", "keys": "alt+right"}',
+        "Scroll down a bit.": 'desktop_keys {"app": "", "keys": "pagedown"}',
+        "page up": 'desktop_keys {"app": "", "keys": "pageup"}',
+        "Switch to the previous tab.": 'desktop_keys {"app": "", "keys": "ctrl+shift+tab"}',
+        "next tab": 'desktop_keys {"app": "", "keys": "ctrl+tab"}',
+        "Go back": 'desktop_keys {"app": "", "keys": "alt+left"}',
+        "next page": 'desktop_keys {"app": "", "keys": "alt+right"}',
         "brightness 70": 'set_brightness {"level": 70}',
         "lock my PC": "lock_pc {}",
         "open notepad": 'open_app {"name": "notepad"}',

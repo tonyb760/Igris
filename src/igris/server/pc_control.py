@@ -60,10 +60,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "open_app",
-            "description": "Open/launch an app on the user's PC by name (e.g. Chrome, Edge, Notepad, VS Code, Spotify, Calculator, File Explorer, Settings).",
+            "description": "Open/launch an app on the user's PC by name (e.g. Chrome, Edge, Notepad, VS Code, Spotify, Calculator, File Explorer, Settings), or minimise/maximise an explicitly named running app window.",
             "parameters": {
                 "type": "object",
-                "properties": {"name": {"type": "string"}},
+                "properties": {
+                    "name": {"type": "string"},
+                    "window_action": {
+                        "type": "string",
+                        "enum": ["minimize", "maximize"],
+                        "description": "Minimise or maximise an explicitly named running app window.",
+                    },
+                },
                 "required": ["name"],
             },
         },
@@ -438,6 +445,36 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if not _app_name(key) or any(c in target for c in r'\/:|"<>*?'):
             return "I couldn't identify an application. Use its display name."
         key = key.removesuffix(".exe")
+        window_action = str(args.get("window_action", "") or "").strip().lower()
+        if window_action:
+            if window_action not in {"minimize", "maximize"}:
+                return f"Unsupported window action “{window_action}”."
+            if reason := input_cancel_reason():
+                return reason
+            try:
+                from igris.server.desktop_control import (
+                    window_control,
+                    window_handles_for_app,
+                )
+            except Exception:  # not on Windows
+                return f"I couldn't find a running window for {target}."
+            try:
+                hwnds = window_handles_for_app(key)
+            except Exception:  # noqa: BLE001 - fall back to the single-window lookup
+                hwnds = []
+            if not hwnds and (hwnd := _running(key)):
+                hwnds = [hwnd]
+            if not hwnds:
+                return f"I couldn't find a running window for {target}."
+            if len(hwnds) > 1:
+                return (
+                    f"Which {target} window do you mean? There are {len(hwnds)} open; "
+                    "please name one specific window."
+                )
+            if reason := window_control(hwnds[0], window_action):
+                return reason
+            verb = "Minimized" if window_action == "minimize" else "Maximized"
+            return f"{verb} {target}."
         if args.get("focus_only"):
             if reason := input_cancel_reason():
                 return reason

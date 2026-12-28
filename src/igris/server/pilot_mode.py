@@ -89,6 +89,257 @@ _OPEN_ERRORS = (
 )
 _CHANGES = {"open"}  # a new window: its controls must be read before going on
 _WINDOW = re.compile(r'"window":\s*"((?:[^"\\]|\\.)*)"')
+_TARGET = re.compile(r'"target":\s*"([^"]+)"')
+_SCROLL = re.compile(
+    r"^(?:scroll|page)\s+(up|down)"
+    r"(?:\s+(?:a|one)\s+(?:page|screen|bit|little|more))?(?:\s+again)?[.!]?$",
+    re.I,
+)
+_TABS = re.compile(
+    r"^(?:please\s+)?(?:switch\s+(?:to\s+)?(?:the\s+)?)?"
+    r"(next|previous|prev|last)\s+tab[.!]?$",
+    re.I,
+)
+_NAV = re.compile(
+    r"^(?:please\s+)?(?:go\s+|navigate\s+)?(back|forward)"
+    r"(?:\s+(?:a|one)\s+page)?[.!]?$",
+    re.I,
+)
+_WINDOW_ACTION = re.compile(
+    r"^(?:please\s+)?(minimi[sz]e|maximi[sz]e)\s+(?:the\s+)?(.+?)"
+    r"(?:\s+window)?[.!]?$",
+    re.I,
+)
+_BLOCKED_PREFIXES = (
+    "Denied:",
+    "Owner lock",
+    "Guest profile:",
+    "Tool failed:",
+)
+_UNCLEAR_TARGETS = {
+    "",
+    "it",
+    "this",
+    "that",
+    "current",
+    "active",
+    "window",
+    "the",
+}
+
+
+def _draft_reply(conv: str, result: Any) -> str | None:
+    """Normalise Permission Center / draft results into the phrase to speak."""
+    text = str(result or "")
+    try:
+        from igris.server import igris_brain
+    except Exception:  # noqa: BLE001 - parser self-check/import edge
+        return None
+    draft = getattr(igris_brain, "_DRAFTS", {}).get(conv)
+    if not isinstance(draft, dict) or draft.get("kind") not in ("perm", "pc"):
+        return None
+    say = str(draft.get("say") or "")
+    if (
+        text.startswith("Prepared but NOT done")
+        or text.startswith("Permission Center:")
+        or (say and say in text)
+    ):
+        return igris_brain._announce(draft)
+    return None
+
+
+def _pending_draft(conv: str) -> str | None:
+    """The spoken prompt for a pending permission/confirm draft, if any."""
+    try:
+        from igris.server import igris_brain
+    except Exception:  # noqa: BLE001 - parser self-check/import edge
+        return None
+    draft = getattr(igris_brain, "_DRAFTS", {}).get(conv)
+    if isinstance(draft, dict) and draft.get("kind") in ("perm", "pc"):
+        return igris_brain._announce(draft)
+    return None
+
+
+def _is_blocked_result(result: Any) -> bool:
+    return str(result or "").startswith(_BLOCKED_PREFIXES)
+
+
+def _fast_command(said: str) -> tuple[str, dict[str, Any]] | None:
+    """Simple unambiguous commands that never need an LLM round."""
+    text = str(said or "").strip()
+    text = re.sub(
+        r"^\W*(?:(?:hey|ok|okay)\s+)?(?:igris\W+)?"
+        r"(?:(?:please|can you|could you)\s+)?",
+        "",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r",?\s*(?:please|sir)[.!]?$", "", text, flags=re.I).strip()
+    if m := _SCROLL.fullmatch(text):
+        return "scroll", {"direction": m[1].lower()}
+    if m := _TABS.fullmatch(text):
+        return "tab", {"direction": m[1].lower()}
+    if m := _NAV.fullmatch(text):
+        return "nav", {"direction": m[1].lower()}
+    if m := _WINDOW_ACTION.fullmatch(text):
+        target = m[2].strip(" .")
+        if (
+            target.lower() in _UNCLEAR_TARGETS
+            or not re.fullmatch(r"[\w][\w .+-]{0,60}", target)
+            or re.search(
+                r"\b(?:and|then|or|except|after|before|all|everything|it|this|that)\b",
+                target,
+                re.I,
+            )
+        ):
+            return None
+        verb = "minimize" if m[1].lower().startswith("minimi") else "maximize"
+        return "window", {"action": verb, "target": target}
+    return None
+
+
+def _failure_kind(result: Any) -> str:
+    """Classify an action failure so Talon can refresh and replan safely."""
+    text = str(result or "").strip()
+    low = text.lower()
+    if _is_blocked_result(text):
+        return "blocked"
+    if any(
+        phrase in low
+        for phrase in (
+            "target window",
+            "window is gone",
+            "window changed",
+            "window disappeared",
+            "can't see a window",
+            "couldn't find a running window",
+            "was replaced",
+            "gone or hidden",
+        )
+    ):
+        return "wrong_window"
+    if any(
+        phrase in low
+        for phrase in (
+            "stale",
+            "no longer there",
+            "no item #",
+            "moved before",
+            "changed before",
+            "is no longer on screen",
+        )
+    ):
+        return "stale"
+    if any(
+        phrase in low
+        for phrase in (
+            "disabled",
+            "doesn't support",
+            "does not support",
+            "not supported",
+            "unsupported",
+            "unknown key",
+            "security",
+        )
+    ):
+        return "unsupported"
+    if "nothing on the page changed" in low:
+        return "uncertain"
+    if any(
+        phrase in low
+        for phrase in (
+            "couldn't find",
+            "could not find",
+            "couldn't see",
+            "can't see",
+            "multiple controls match",
+            "ambiguous",
+        )
+    ):
+        return "missing_control"
+    if low.startswith(
+        (
+            "i couldn't",
+            "i can't",
+            "that isn't",
+            "windows wouldn't",
+            "windows didn't",
+            "windows did not",
+            "windows refused",
+            "that window is gone",
+            "that didn't work",
+        )
+    ):
+        return "failed"
+    return ""
+
+
+def _active_window_info() -> dict[str, Any]:
+    """Active window context for deterministic browser-navigation routing."""
+    try:
+        from igris.server import desktop_control
+
+        getter = getattr(desktop_control, "active_window_info", None)
+        if callable(getter):
+            info = getter()
+            return info if isinstance(info, dict) else {}
+    except Exception:  # noqa: BLE001 - tests or non-Windows
+        pass
+    return {}
+
+
+def _screen_parts(screen: str) -> dict[str, Any]:
+    """Best-effort parsed page from the text Talon shows the model."""
+    text = str(screen or "")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(text[start : end + 1])
+    except Exception:  # noqa: BLE001 - partial/tampered screen text
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _change_summary(previous: str, current: str) -> str:
+    """Human/model-readable structural difference between two observations."""
+    if not previous or not current:
+        return ""
+    old, new = _screen_parts(previous), _screen_parts(current)
+    notes: list[str] = []
+    if old.get("window") != new.get("window"):
+        notes.append(
+            f"window {old.get('window') or '?'} -> {new.get('window') or '?'}"
+        )
+    old_els = [str(x) for x in old.get("elements") or []]
+    new_els = [str(x) for x in new.get("elements") or []]
+    added = [x for x in new_els if x not in old_els]
+    removed = [x for x in old_els if x not in new_els]
+    if added:
+        notes.append(f"{len(added)} controls added")
+    if removed:
+        notes.append(f"{len(removed)} controls removed")
+    old_text = [str(x) for x in old.get("text") or []]
+    new_text = [str(x) for x in new.get("text") or []]
+    if old_text != new_text:
+        added_t = [x for x in new_text if x not in old_text]
+        removed_t = [x for x in old_text if x not in new_text]
+        if added_t:
+            notes.append(f"visible text added: {added_t[0][:60]}")
+        if removed_t:
+            notes.append(f"visible text removed: {removed_t[0][:60]}")
+    old_dialogs = set(old.get("dialogs") or [])
+    new_dialogs = set(new.get("dialogs") or [])
+    if new_dialogs - old_dialogs:
+        notes.append(f"dialogs opened: {sorted(new_dialogs - old_dialogs)}")
+    if old_dialogs - new_dialogs:
+        notes.append(f"dialogs closed: {sorted(old_dialogs - new_dialogs)}")
+    old_focus, new_focus = old.get("focused") or {}, new.get("focused") or {}
+    if old_focus != new_focus:
+        notes.append("focused field changed")
+    if notes:
+        return "; ".join(notes)
+    return "Screen unchanged since the last look."
 
 
 def parse(line: str) -> tuple[str, dict[str, Any]] | None:
@@ -278,25 +529,28 @@ def _screen(conv: str, run_tool, opened: str = "", settle: bool = True) -> str: 
             {"app": opened, **base},
             "",
         )
+        if _draft_reply(conv, got):
+            return ""
         if (match := _WINDOW.search(got)) and match[1].strip():
             return _plain(got)
-        if got.startswith(
-            ("Denied:", "Prepared but NOT done", "Owner lock", "Guest profile:")
-        ):
+        if _is_blocked_result(got):
+            return str(got)
+        if got.startswith("Prepared but NOT done"):
             return ""
         if _ACTIVE_STOP and _ACTIVE_STOP.why:
             return ""
         time.sleep(0.15)
     if opened:
         return ""
-    return _plain(
-        run_tool(
-            conv,
-            "desktop_elements",
-            {"app": "", **base},
-            "",
-        )
+    got = run_tool(
+        conv,
+        "desktop_elements",
+        {"app": "", **base},
+        "",
     )
+    if _draft_reply(conv, got):
+        return ""
+    return _plain(got)
 
 
 def _plain(screen: str) -> str:
@@ -507,7 +761,7 @@ def _evidence(text: str, request: str, screen: str) -> bool:
     words = set(_WORD.findall(text.lower())) - _STOP_WORDS
     if not words:
         words = set(_WORD.findall(request.lower())) - _STOP_WORDS
-    return any(word in hay for word in words)
+    return any(re.search(rf"\b{re.escape(word)}\b", hay) for word in words)
 
 
 _ASK = re.compile(
@@ -657,36 +911,139 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                 {"app": read[1].rstrip(".").strip(), "background_check": True},
                 said,
             )
-            if result.startswith("Prepared but NOT done"):
+            pending = _draft_reply(conv, result)
+            if pending:
+                yield from spoken(pending, "waiting for your yes")
+            elif str(result).startswith("Prepared but NOT done"):
                 yield from spoken(
-                    igris_brain._announce(igris_brain._DRAFTS[conv]),
+                    "I need your confirmation before doing that.",
                     "waiting for your yes",
                 )
             else:
                 yield finish(stop.why or result, "stopped" if stop.why else "done")
             return
-        if switch := re.fullmatch(
-            r"(?:please )?(?:switch to|focus|bring forward) ([\w +.-]{1,64})[.!]?",
-            said.strip(),
-            re.I,
+        fast = _fast_command(said)
+        if not fast and (
+            switch := re.fullmatch(
+                r"(?:please )?(?:switch to|focus|bring forward) ([\w +.-]{1,64})[.!]?",
+                said.strip(),
+                re.I,
+            )
         ):
             target = switch[1].rstrip(".").strip()
-            if not re.search(r"\b(and|then|or|except|after|before)\b", target, re.I):
+            if not re.search(r"\b(and|then|or|except|after|before)\b", target, re.I) and not re.search(
+                r"\btabs?\b", target, re.I
+            ):
                 _status("switching windows")
                 STATE["step"] = 1
                 _cursor(state="flying", verb="open", label=target[:40], step=1)
                 result = run_tool(
                     conv, "open_app", {"name": target, "focus_only": True}, said
                 )
-                if result.startswith("Prepared but NOT done"):
+                pending = _draft_reply(conv, result)
+                if pending:
+                    yield from spoken(pending, "waiting for your yes")
+                elif str(result).startswith("Prepared but NOT done"):
                     yield from spoken(
-                        igris_brain._announce(igris_brain._DRAFTS[conv]),
+                        "I need your confirmation before doing that.",
                         "waiting for your yes",
                     )
                 elif stop.why or not result.startswith("Focused "):
                     yield from spoken(stop.why or result, "stopped")
                 else:
                     yield from spoken(result, "done")
+                return
+        if fast:
+            fkind, fdata = fast
+            result = ""
+            if fkind == "scroll":
+                _status("scrolling")
+                STATE["step"] = 1
+                _cursor(
+                    state="flying", verb="scroll", label=fdata["direction"], step=1
+                )
+                result = run_tool(
+                    conv,
+                    "desktop_keys",
+                    {
+                        "keys": "pageup" if fdata["direction"] == "up" else "pagedown",
+                        "app": "",
+                    },
+                    said,
+                )
+            elif fkind == "tab":
+                info = _active_window_info()
+                if info.get("is_browser"):
+                    _status("switching tab")
+                    STATE["step"] = 1
+                    _cursor(
+                        state="flying", verb="tab", label=fdata["direction"], step=1
+                    )
+                    result = run_tool(
+                        conv,
+                        "desktop_keys",
+                        {
+                            "keys": "ctrl+tab"
+                            if fdata["direction"] == "next"
+                            else "ctrl+shift+tab",
+                            "app": "",
+                        },
+                        said,
+                    )
+            elif fkind == "nav":
+                info = _active_window_info()
+                if info.get("navigation_supported"):
+                    _status("navigating")
+                    STATE["step"] = 1
+                    _cursor(
+                        state="flying", verb="nav", label=fdata["direction"], step=1
+                    )
+                    result = run_tool(
+                        conv,
+                        "desktop_keys",
+                        {
+                            "keys": "alt+right"
+                            if fdata["direction"] == "forward"
+                            else "alt+left",
+                            "app": "",
+                        },
+                        said,
+                    )
+            elif fkind == "window":
+                _status(f"{fdata['action']} {fdata['target']}")
+                STATE["step"] = 1
+                _cursor(
+                    state="flying",
+                    verb=fdata["action"][:4],
+                    label=fdata["target"][:40],
+                    step=1,
+                )
+                result = run_tool(
+                    conv,
+                    "open_app",
+                    {"name": fdata["target"], "window_action": fdata["action"]},
+                    said,
+                )
+            if result:
+                if stop.why:
+                    yield from spoken(stop.why, "stopped")
+                    return
+                pending = _draft_reply(conv, result)
+                if pending:
+                    yield from spoken(pending, "waiting for your yes")
+                    return
+                if str(result).startswith("Prepared but NOT done"):
+                    yield from spoken(
+                        "I need your confirmation before doing that.",
+                        "waiting for your yes",
+                    )
+                    return
+                ok = (
+                    result.startswith("Pressed ")
+                    if fkind in ("scroll", "tab", "nav")
+                    else result.startswith(("Minimized ", "Maximized "))
+                )
+                yield from spoken(result, "done" if ok else "stopped")
                 return
         if first := _OPEN_FIRST.match(said.strip()):  # no model for the open itself
             _status(f'open "{first[1]}"')
@@ -697,19 +1054,23 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                 yield finish(stop.why, "stopped")
                 set_on(False)
                 return
+            pending = _draft_reply(conv, result)
+            if pending:
+                yield from spoken(pending, "waiting for your yes")
+                return
             if result.startswith(_OPEN_ERRORS):
                 yield from spoken(result, "stopped")
+                return
+            if result.startswith("Prepared but NOT done"):
+                yield from spoken(
+                    "I need your confirmation before doing that.",
+                    "waiting for your yes",
+                )
                 return
             ok = not re.match(r"I couldn't|That isn't|Nothing to", result)
             done_lines.append(f'open "{first[1]}" -> {result[:160]}')
             if result.startswith(_FOCUS_REFUSED):
                 yield from spoken(_focus_message(result), "stopped")
-                return
-            if result.startswith("Prepared but NOT done"):
-                yield from spoken(
-                    igris_brain._announce(igris_brain._DRAFTS[conv]),
-                    "waiting for your yes",
-                )
                 return
             if ok and not first[2]:
                 yield from spoken(result, "done")
@@ -720,20 +1081,53 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
         parse_nudged = False
         parse_note = ""
         stalled_rounds = 0
+        uncertain_action: str | None = None
+        previous_screen = ""
+        last_action = ""
         for _ in range(ROUNDS):
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
             screen = _screen(conv, run_tool, opened, settle=settle_next)
+            if not screen:
+                pending = _pending_draft(conv)
+                if pending and not stop.why:
+                    yield from spoken(pending, "waiting for your yes")
+                    return
+                if stop.why:
+                    message = finish(stop.why, "stopped")
+                    set_on(False)
+                    yield message
+                    return
+            if _is_blocked_result(screen):
+                yield from spoken(screen, "stopped")
+                return
             if opened and not _WINDOW.search(screen):
                 yield from spoken(
                     f"I couldn't verify the {opened} window, so I stopped.", "stopped"
                 )
                 return
+            if not screen:
+                yield from spoken("I couldn't read the screen, so I stopped.", "stopped")
+                return
+            if previous_screen:
+                if screen != previous_screen:
+                    summary = _change_summary(previous_screen, screen)
+                    if summary and summary != "Screen unchanged since the last look.":
+                        done_lines.append(f"screen changed: {summary}")
+                    if summary != "Screen unchanged since the last look.":
+                        uncertain_action = None
+                elif last_action:
+                    # The action's outcome is unproven: keep it as the line not to repeat.
+                    uncertain_action = last_action
+            last_action = ""
+            previous_screen = screen
             opened = ""
             settle_next = False
             # Act in the window just read, even if another one jumps in front meanwhile.
             m = _WINDOW.search(screen)
             app = json.loads(f'"{m[1]}"') if m else ""
+            target = _TARGET.search(screen)
+            target_app = target[1] if target else app
             msgs = [
                 {"role": "system", "content": PROMPT},
                 {
@@ -785,6 +1179,14 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     )
                     look_again = True
                     break
+                if uncertain_action and line.strip() == uncertain_action:
+                    yield from spoken(
+                        "The last action didn't change the screen, so I stopped "
+                        "instead of repeating it. Please check the screen or tell me "
+                        "what to try next.",
+                        "stopped",
+                    )
+                    return
                 _status(line.strip()[:60])
                 STATE["step"] += 1
                 _cursor(
@@ -795,27 +1197,62 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     typed="",
                     target=None,
                 )
-                result = _do(conv, cmd, a, said, stop, run_tool, app)
+                result = _do(conv, cmd, a, said, stop, run_tool, target_app)
                 if stop.why:
                     break
                 _cursor(state="idle")
                 stop.mark()
-                done_lines.append(f"{line.strip()} -> {result[:160]}")
+                pending = _draft_reply(conv, result)
+                if pending:
+                    linger = 8.0
+                    done_lines.append(
+                        f"{line.strip()} -> awaiting the user's permission"
+                    )
+                    yield from spoken(pending, "waiting for your yes")
+                    return
+                if result.startswith("Prepared but NOT done"):
+                    linger = 8.0
+                    done_lines.append(
+                        f"{line.strip()} -> awaiting the user's confirmation"
+                    )
+                    yield from spoken(
+                        "I need your confirmation before doing that.",
+                        "waiting for your yes",
+                    )
+                    return
+                fkind = _failure_kind(result)
+                done_lines.append(
+                    f"{line.strip()} -> {result[:160]}"
+                    + (f" [failed: {fkind}]" if fkind else "")
+                )
                 acted = True
                 settle_next = True
                 if result.startswith(_FOCUS_REFUSED):
                     yield from spoken(_focus_message(result), "stopped")
                     return
-                if result.startswith("Prepared but NOT done"):
-                    linger = 8.0
-                    yield from spoken(
-                        igris_brain._announce(igris_brain._DRAFTS[conv]),
-                        "waiting for your yes",
-                    )
-                    return
                 if cmd == "open" and result.startswith((*_OPEN_ERRORS, "I couldn't")):
                     yield from spoken(result, "stopped")
                     return
+                if fkind == "blocked":
+                    yield from spoken(result, "stopped")
+                    return
+                if fkind == "missing_control" and re.search(
+                    r"\bmultiple controls match\b|\bwhich\b", result, re.I
+                ):
+                    yield from spoken(result, "stopped")
+                    return
+                if line.strip() and cmd != "wait":
+                    last_action = line.strip()
+                uncertain_action = line.strip() if fkind == "uncertain" else None
+                if fkind in {
+                    "wrong_window",
+                    "stale",
+                    "missing_control",
+                    "unsupported",
+                    "failed",
+                    "uncertain",
+                }:
+                    break  # re-read the screen before replanning
                 if cmd in _CHANGES:
                     opened = _opened_name(a["text"])
                     break  # look at the new screen before going on

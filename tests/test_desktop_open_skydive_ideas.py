@@ -598,17 +598,32 @@ def _point_setup(monkeypatch, reply, items):
 
 
 def test_the_tag_the_model_reads_maps_to_that_controls_exact_spot(monkeypatch):
+    monkeypatch.delenv("IGRIS_SCREEN_CLOUD_VISION", raising=False)
     items = [
         d._El("Search", "Edit", 50, 20, False),
         d._El("", "Button", 380, 20, False),
     ]
     win, sent = _point_setup(monkeypatch, "2", items)
     assert d._locate(win, "the bell icon") == items[1]  # tag 2: an icon with no name
-    assert sent["local"] is False and sent["prefer"] == "nano-omni"
+    # Local-only unless the owner explicitly opts in to cloud screen vision.
+    assert sent["local"] is True and sent["allow_cloud"] is False
+    assert sent["prefer"] == "nano-omni"
     win, _ = _point_setup(monkeypatch, "NONE", items)
     assert d._locate(win, "a unicorn") is None
     win, _ = _point_setup(monkeypatch, "7", items)  # a tag that doesn't exist
     assert d._locate(win, "x") is None
+
+
+def test_cloud_screen_vision_requires_explicit_opt_in(monkeypatch):
+    items = [d._El("", "Button", 380, 20, False)]
+    monkeypatch.delenv("IGRIS_SCREEN_CLOUD_VISION", raising=False)
+    win, sent = _point_setup(monkeypatch, "1", items)
+    assert d._locate(win, "the bell icon") is items[0]
+    assert sent["local"] is True and sent["allow_cloud"] is False
+    monkeypatch.setenv("IGRIS_SCREEN_CLOUD_VISION", "1")
+    win, sent = _point_setup(monkeypatch, "1", items)
+    assert d._locate(win, "the bell icon") is items[0]
+    assert sent["local"] is True and sent["allow_cloud"] is True
 
 
 def test_pointing_sends_no_picture_of_a_password_and_risky_targets_still_ask(
