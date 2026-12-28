@@ -1131,7 +1131,18 @@ def _background_check(app: str) -> str:
     key = app.strip().casefold()
     if not key or key in {"this", "active", "current"}:
         return "Name a running app for the background check."
-    handles = _windows({_APPS.get(key, key)})
+
+    def candidates() -> list[int]:
+        handles = _windows({_APPS.get(key, key)})
+        if key == "calculator":
+            # UWP Calculator can be hosted by a shared Windows frame process.
+            for hwnd in _windows({"applicationframehost"}):
+                frame = auto.ControlFromHandle(hwnd)
+                if frame and frame.Name.strip().casefold() == key:
+                    handles.append(hwnd)
+        return handles
+
+    handles = candidates()
     if len(handles) != 1:
         return (
             "I need one visible window for that app. "
@@ -1141,7 +1152,7 @@ def _background_check(app: str) -> str:
     if not win or win.NativeWindowHandle != handles[0]:
         return "The background window disappeared, so I stopped."
     controls = _snapshot(win, fresh=True)
-    if handles != _windows({_APPS.get(key, key)}):
+    if handles != candidates():
         return "The background window changed, so I stopped."
     if not controls:
         return "No accessible controls found. May I switch to that app?"
