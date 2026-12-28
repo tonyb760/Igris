@@ -278,10 +278,16 @@ def _screen(conv: str, run_tool, opened: str = "", settle: bool = True) -> str: 
             {"app": opened, **base},
             "",
         )
-        if _WINDOW.search(got):
+        if (match := _WINDOW.search(got)) and match[1].strip():
             return _plain(got)
+        if got.startswith(
+            ("Denied:", "Prepared but NOT done", "Owner lock", "Guest profile:")
+        ):
+            return ""
+        if _ACTIVE_STOP and _ACTIVE_STOP.why:
+            return ""
         time.sleep(0.15)
-    if opened.casefold() == "notepad":
+    if opened:
         return ""
     return _plain(
         run_tool(
@@ -296,8 +302,17 @@ def _screen(conv: str, run_tool, opened: str = "", settle: bool = True) -> str: 
 def _plain(screen: str) -> str:
     """ "#14 Button Clear" -> "Clear (Button)". Fast models mixed up the numbers in
     tests (#30 for Three); with names they clicked right every time.
-    ponytail: two controls with one name click the first; numbers back if that bites."""
-    return re.sub(r'"#\d+ (\w+) ((?:[^"\\]|\\.)*)"', r'"\2 (\1)"', screen)
+    Retain numbers for repeated names so the model can select a specific item."""
+    from collections import Counter
+
+    labels = re.compile(r'"#(\d+) (\w+) ((?:[^"\\]|\\.)*)"')
+    counts = Counter(m[3].strip().casefold() for m in labels.finditer(screen))
+
+    def render(match: re.Match[str]) -> str:
+        tag = f"#{match[1]} " if counts[match[3].strip().casefold()] > 1 else ""
+        return f'"{tag}{match[3]} ({match[2]})"'
+
+    return labels.sub(render, screen)
 
 
 def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
@@ -469,7 +484,9 @@ def _seen(text: str, screen: str) -> bool:
     """A "done" whose every number is on screen ("12 + 30 = 42") needs no model round
     to confirm. ponytail: numbers only; a done with none is checked by the model."""
     nums = [n.replace(",", "") for n in _NUMS.findall(text)]
-    return bool(nums) and all(n in screen.replace(",", "") for n in nums)
+    return bool(nums) and set(nums) <= {
+        n.replace(",", "") for n in _NUMS.findall(screen)
+    }
 
 
 _WORD = re.compile(r"[a-z0-9]{3,}")
@@ -655,9 +672,9 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
             screen = _screen(conv, run_tool, opened, settle=settle_next)
-            if opened.casefold() == "notepad" and not _WINDOW.search(screen):
+            if opened and not _WINDOW.search(screen):
                 yield from spoken(
-                    "I couldn't verify the Notepad window, so I stopped.", "stopped"
+                    f"I couldn't verify the {opened} window, so I stopped.", "stopped"
                 )
                 return
             opened = ""
@@ -698,8 +715,15 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     # Check the claim against the freshest screen; if it isn't visible
                     # yet, ask the model once more before believing it.
                     check = _screen(conv, run_tool, settle=True) if acted else screen
-                    if _evidence(a["text"], said, check) or done_retry:
+                    if _evidence(a["text"], said, check) or a["text"].startswith(
+                        "I couldn't"
+                    ):
                         yield from spoken(a["text"], "done")
+                        return
+                    if done_retry:
+                        yield from spoken(
+                            "I couldn't verify the result, so I stopped.", "stopped"
+                        )
                         return
                     done_retry = True
                     done_lines.append(

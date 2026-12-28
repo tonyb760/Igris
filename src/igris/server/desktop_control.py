@@ -706,13 +706,14 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             )
             in_page = in_page or (kind == "DocumentControl" and on_screen)
             name, local = e.CachedName or "", e.CachedLocalizedControlType or ""
-            if depth == 1 and kind == "WindowControl":
+            if depth and on_screen and kind == "WindowControl":
                 dialogs.add(name)
             text = name.strip()
             if (
                 visited <= 401
                 and depth <= 15
                 and len(texts) < 25
+                and on_screen
                 and kind == "TextControl"
                 and not e.CachedIsPassword
                 and len(text) <= 120
@@ -746,7 +747,12 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
                     r.right - r.left,
                     r.bottom - r.top,
                 )
-                if not name or not (into and into[-1].name == name):
+                if not name or not (
+                    into
+                    and into[-1].name == name
+                    and into[-1].x == el.x
+                    and into[-1].y == el.y
+                ):
                     into.append(el)
                 elif (
                     not heading
@@ -792,6 +798,8 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
         name = (c.Name or "").strip()
         if (
             c.ControlTypeName == "TextControl"
+            and not getattr(c, "IsOffscreen", False)
+            and not getattr(c, "IsPassword", False)
             and len(name) <= 120
             and any(ch.isalnum() for ch in name)  # not an icon glyph
             and name not in out
@@ -817,22 +825,19 @@ def _numbered(win: Any, n: Any) -> tuple[_El | None, str]:
             f"There is no item #{n}. Call desktop_elements to see the numbered list.",
         )
     was = shown[n - 1]
-    now = next(
-        (
-            e
-            for e in _snapshot(win, fresh=True)
-            if (e.name, e.type) == (was.name, was.type)
-            and abs(e.x - was.x) <= 12
-            and abs(e.y - was.y) <= 12
-        ),
-        None,
-    )
-    if now is None:
+    matches = [
+        e
+        for e in _snapshot(win, fresh=True)
+        if (e.name, e.type) == (was.name, was.type)
+        and abs(e.x - was.x) <= 12
+        and abs(e.y - was.y) <= 12
+    ]
+    if len(matches) != 1:
         return None, (
             f"#{n} “{was.name}” is no longer there: the page changed. "
             "Call desktop_elements again and use the new numbers."
         )
-    return now, ""
+    return matches[0], ""
 
 
 _POINT = (
@@ -976,11 +981,11 @@ def _focused_info() -> dict[str, Any]:
         info: dict[str, Any] = {}
         if kind:
             info["type"] = kind
-        if name:
-            info["name"] = name
         if getattr(focused, "IsPassword", False):
             info["password"] = True
             return info
+        if name:
+            info["name"] = name
         try:
             pattern = (
                 focused.GetValuePattern()
@@ -1065,9 +1070,9 @@ def _find(win: Any, name: str) -> _El | None:
     want = _norm_label(name)
     if not want:
         return None
-    best_key: tuple[int, int, int, int] | None = None
+    best_key: tuple[int, int, int] | None = None
     best: _El | None = None
-    for index, el in enumerate(_snapshot(win, fresh=True)):
+    for el in _snapshot(win, fresh=True):
         label = _norm_label(el.name)
         if not label:
             continue
@@ -1079,9 +1084,11 @@ def _find(win: Any, name: str) -> _El | None:
             tier = 2
         else:
             continue
-        key = (tier, _TYPE_RANK.get(el.type, 20), len(label), index)
+        key = (tier, _TYPE_RANK.get(el.type, 20), len(label))
         if best_key is None or key < best_key:
             best_key, best = key, el
+        elif key == best_key:
+            best = None
     return best
 
 
@@ -1146,7 +1153,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
             page = {"window": win.Name, "elements": items}
             if rich:
-                if focused := _focused_info():
+                if win.NativeWindowHandle == _front() and (focused := _focused_info()):
                     page["focused"] = focused
                 if dialogs := sorted(_visible_dialogs(win)):
                     page["dialogs"] = dialogs
