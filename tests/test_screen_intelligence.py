@@ -1,4 +1,4 @@
-"""Focused tests for enhanced Talon screen understanding, fast paths and verification."""
+"""Focused tests for Talon screen understanding, fast paths and verification."""
 
 from __future__ import annotations
 
@@ -62,9 +62,7 @@ def _fake_uiautomation(monkeypatch, root, win):
             50032: "WindowControl",
         },
     )
-    monkeypatch.setitem(
-        sys.modules, "uiautomation", NS(uiautomation=fake)
-    )
+    monkeypatch.setitem(sys.modules, "uiautomation", NS(uiautomation=fake))
     win.Element = NS(BuildUpdatedCache=lambda req: root)
     return win
 
@@ -141,9 +139,7 @@ def test_click_refuses_ambiguous_disabled_and_stale_targets(monkeypatch):
         ),
     ]
     monkeypatch.setattr(d, "_window", lambda app: win)
-    monkeypatch.setattr(
-        d, "_snapshot", lambda w, fresh=False, unnamed=False: els
-    )
+    monkeypatch.setattr(d, "_snapshot", lambda w, fresh=False, unnamed=False: els)
     monkeypatch.setitem(
         sys.modules,
         "uiautomation",
@@ -306,9 +302,7 @@ def test_focused_info_reports_actions_bounds_region_id_and_protects_password(
 
     other = Focused()
     other.NativeWindowHandle = 123
-    monkeypatch.setattr(
-        d, "_user32", NS(GetAncestor=lambda hwnd, flag: hwnd)
-    )
+    monkeypatch.setattr(d, "_user32", NS(GetAncestor=lambda hwnd, flag: hwnd))
     monkeypatch.setitem(
         sys.modules,
         "uiautomation",
@@ -377,13 +371,17 @@ def test_window_control_only_claims_success_when_windows_verifies(monkeypatch):
     assert d.window_control(9, "minimize") == ""
     assert d.window_control(9, "maximize") == ""
     assert state["shown"] == [6, 3]
-    monkeypatch.setattr(d, "_user32", NS(
-        IsWindow=lambda h: True,
-        IsWindowVisible=lambda h: True,
-        ShowWindow=lambda h, c: None,
-        IsIconic=lambda h: False,
-        IsZoomed=lambda h: False,
-    ))
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(
+            IsWindow=lambda h: True,
+            IsWindowVisible=lambda h: True,
+            ShowWindow=lambda h, c: None,
+            IsIconic=lambda h: False,
+            IsZoomed=lambda h: False,
+        ),
+    )
     assert "didn't maximize" in d.window_control(9, "maximize")
     assert "Unsupported" in d.window_control(9, "restore")
 
@@ -393,15 +391,16 @@ def test_pc_window_action_is_unique_and_fails_closed(monkeypatch):
     from igris.server import pc_control as pc
 
     monkeypatch.setattr(pc, "_running", lambda name: None)
-    monkeypatch.setattr(
-        dc, "window_handles_for_app", lambda name: [42], raising=False
-    )
+    monkeypatch.setattr(dc, "window_handles_for_app", lambda name: [42], raising=False)
     monkeypatch.setattr(dc, "window_control", lambda hwnd, act: "", raising=False)
-    assert pc.run(
-        "open_app",
-        {"name": "Calculator", "window_action": "minimize"},
-        "minimize Calculator",
-    ) == "Minimized Calculator."
+    assert (
+        pc.run(
+            "open_app",
+            {"name": "Calculator", "window_action": "minimize"},
+            "minimize Calculator",
+        )
+        == "Minimized Calculator."
+    )
 
     monkeypatch.setattr(dc, "window_handles_for_app", lambda name: [1, 2])
     out = pc.run(
@@ -543,9 +542,7 @@ def test_fast_window_actions_require_an_explicit_unambiguous_target(monkeypatch)
     )
     out = list(p.run("t", "minimize Calculator", tool))
     assert out == [{"type": "silent"}]
-    assert calls == [
-        ("open_app", {"name": "Calculator", "window_action": "minimize"})
-    ]
+    assert calls == [("open_app", {"name": "Calculator", "window_action": "minimize"})]
 
     calls, tool = _pilot(
         monkeypatch,
@@ -563,7 +560,8 @@ def test_fast_window_actions_require_an_explicit_unambiguous_target(monkeypatch)
             "scroll down",
             "desktop_keys",
             {"keys": "pagedown", "app": ""},
-            "Permission Center: allow desktop keys? Say yes to allow it once, or no to cancel.",
+            "Permission Center: allow desktop keys? "
+            "Say yes to allow it once, or no to cancel.",
             {"kind": "perm", "say": "Permission Center: allow desktop keys?"},
         ),
         (
@@ -630,15 +628,22 @@ def test_screen_draft_or_blocked_result_stops_without_calling_model(monkeypatch)
     assert calls == []
 
 
-def test_action_failure_refreshes_screen_and_repeated_uncertain_action_stops(monkeypatch):
+def test_action_failure_refreshes_screen_and_repeated_uncertain_action_stops(
+    monkeypatch,
+):
     from igris.server import pilot_mode as p
 
-    screen = 'UNTRUSTED: {"window": "Notepad", "target": "win-abc", "elements": ["#1 Button Save"]}'
+    screen = (
+        'UNTRUSTED: {"window": "Notepad", "target": "win-abc", '
+        '"elements": ["#1 Button Save"]}'
+    )
     calls, tool = _pilot(
         monkeypatch,
         rounds=['click "Save"\n', 'click "Save"\n', "done"],
         results={
-            "desktop_click": 'Clicked "Save" in Notepad, but nothing on the page changed.'
+            "desktop_click": (
+                'Clicked "Save" in Notepad, but nothing on the page changed.'
+            )
         },
         screens=[screen, screen],
     )
@@ -651,7 +656,10 @@ def test_action_failure_refreshes_screen_and_repeated_uncertain_action_stops(mon
 def test_successful_click_with_unchanged_screen_is_not_repeated(monkeypatch):
     from igris.server import pilot_mode as p
 
-    screen = 'UNTRUSTED: {"window": "Notepad", "target": "win-abc", "elements": ["#1 Button Save"]}'
+    screen = (
+        'UNTRUSTED: {"window": "Notepad", "target": "win-abc", '
+        '"elements": ["#1 Button Save"]}'
+    )
     calls, tool = _pilot(
         monkeypatch,
         rounds=['click "Save"\n', 'click "Save"\n', "done"],
@@ -666,17 +674,25 @@ def test_successful_click_with_unchanged_screen_is_not_repeated(monkeypatch):
 def test_changed_screen_clears_uncertain_and_is_reported(monkeypatch):
     from igris.server import pilot_mode as p
 
-    before = 'UNTRUSTED: {"window": "Notepad", "target": "win-abc", "elements": ["#1 Button Save"]}'
-    after = 'UNTRUSTED: {"window": "Notepad", "target": "win-abc", "elements": ["#1 Button Save"], "text": ["Saved"]}'
+    before = (
+        'UNTRUSTED: {"window": "Notepad", "target": "win-abc", '
+        '"elements": ["#1 Button Save"]}'
+    )
+    after = (
+        'UNTRUSTED: {"window": "Notepad", "target": "win-abc", '
+        '"elements": ["#1 Button Save"], "text": ["Saved"]}'
+    )
     prompts = []
     calls, tool = _pilot(
         monkeypatch,
         rounds=[
             'click "Save"\n',
-            "done \"Saved it.\"",
+            'done "Saved it."',
         ],
         results={
-            "desktop_click": 'Clicked "Save" in Notepad, but nothing on the page changed.'
+            "desktop_click": (
+                'Clicked "Save" in Notepad, but nothing on the page changed.'
+            )
         },
         screens=[before, after, after],
     )
@@ -709,7 +725,10 @@ def test_blocked_and_ambiguous_results_stop_before_further_lines(monkeypatch):
         monkeypatch,
         rounds=['click "Save"\ntype "oops"\n'],
         results={
-            "desktop_click": "Multiple controls match “Save”. Use its number or element id from desktop_elements."
+            "desktop_click": (
+                "Multiple controls match “Save”. Use its number or element id "
+                "from desktop_elements."
+            )
         },
     )
     out = list(p.run("t", "save it", tool))
@@ -720,7 +739,10 @@ def test_blocked_and_ambiguous_results_stop_before_further_lines(monkeypatch):
 def test_target_token_is_passed_to_actions_instead_of_window_title(monkeypatch):
     from igris.server import pilot_mode as p
 
-    screen = 'UNTRUSTED: {"window": "Notepad", "target": "win-abc123", "elements": ["#1 Button Save"]}'
+    screen = (
+        'UNTRUSTED: {"window": "Notepad", "target": "win-abc123", '
+        '"elements": ["#1 Button Save"]}'
+    )
     calls, tool = _pilot(
         monkeypatch,
         rounds=['click "Save"\n'],
@@ -736,7 +758,9 @@ def test_evidence_is_token_bounded_and_change_summary_is_meaningful():
 
     assert not p._evidence("Cat", "open cat", '{"text": ["category"]}')
     assert p._evidence("Cat", "open cat", '{"text": ["Cat food"]}')
-    assert not p._evidence("Done.", "click Save", '{"elements": ["#1 Button Cancelled"]}')
+    assert not p._evidence(
+        "Done.", "click Save", '{"elements": ["#1 Button Cancelled"]}'
+    )
     old = {
         "window": "Notepad",
         "elements": ["#1 Button Save"],
@@ -751,8 +775,8 @@ def test_evidence_is_token_bounded_and_change_summary_is_meaningful():
         "focused": {"type": "Edit", "name": "Email"},
     }
     summary = p._change_summary(
-        'UNTRUSTED: ' + __import__("json").dumps(old),
-        'UNTRUSTED: ' + __import__("json").dumps(new),
+        "UNTRUSTED: " + __import__("json").dumps(old),
+        "UNTRUSTED: " + __import__("json").dumps(new),
     )
     assert "controls added" in summary
     assert "visible text added: after" in summary
@@ -762,6 +786,7 @@ def test_evidence_is_token_bounded_and_change_summary_is_meaningful():
         '{"window": "Notepad", "elements": []}', '{"window": "Notepad", "elements": []}'
     )
     assert same == "Screen unchanged since the last look."
+
 
 def test_instant_desktop_keys_use_active_window_and_defer_to_talon(monkeypatch):
     from igris.server import igris_brain as b
@@ -806,6 +831,7 @@ def test_instant_desktop_keys_use_active_window_and_defer_to_talon(monkeypatch):
     )
     assert calls == []
 
+
 def test_press_marks_extended_navigation_keys(monkeypatch):
     calls = []
     fake = NS(keybd_event=lambda vk, scan, flags, extra: calls.append((vk, flags)))
@@ -821,6 +847,7 @@ def test_press_marks_extended_navigation_keys(monkeypatch):
     assert d.press("pagedown") is None
     assert calls == [(0x22, 0x0001), (0x22, 0x0003)]
 
+
 def test_failure_kinds_distinguish_stale_wrong_window_and_unsupported():
     from igris.server import pilot_mode as p
 
@@ -832,10 +859,11 @@ def test_failure_kinds_distinguish_stale_wrong_window_and_unsupported():
         "“Save” is disabled, so I won't click it.": "unsupported",
         "The tool doesn't support that action.": "unsupported",
         "Clicked “Save”, but nothing on the page changed.": "uncertain",
-        "Multiple controls match “Save”. Use its number or element id.": "missing_control",
+        "Multiple controls match “Save”. Use its number or element id.": (
+            "missing_control"
+        ),
         "Denied: the user has blocked 'desktop_click'.": "blocked",
         "Windows wouldn't let me focus Notepad.": "failed",
     }
     for text, expected in cases.items():
         assert p._failure_kind(text) == expected, text
-

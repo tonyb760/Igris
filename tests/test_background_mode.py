@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import types
 from types import SimpleNamespace as NS
 
 import pytest
@@ -133,7 +132,9 @@ def test_background_start_parser_and_stop_phrases():
         "app": "Microsoft Excel",
         "task": "type hi",
     }
-    assert p._background_start("Use the Notepad app in the background, and type hi") == {
+    assert p._background_start(
+        "Use the Notepad app in the background, and type hi"
+    ) == {
         "app": "Notepad",
         "task": "type hi",
     }
@@ -188,7 +189,9 @@ def test_background_page_exposes_real_patterns_and_values_without_focus(monkeypa
     monkeypatch.setattr(d, "_background_values", lambda w, els: {1: "hello"})
     monkeypatch.setattr(d, "_texts", lambda w, limit=15, browser=False: ["status"])
     monkeypatch.setattr(d, "_visible_dialogs", lambda w: set())
-    monkeypatch.setattr(d, "_front", lambda: (_ for _ in ()).throw(AssertionError("front read")))
+    monkeypatch.setattr(
+        d, "_front", lambda: (_ for _ in ()).throw(AssertionError("front read"))
+    )
     page = d.run(
         "desktop_elements", {"app": "win-test", "rich": True, "background": True}, ""
     )["page"]
@@ -196,11 +199,16 @@ def test_background_page_exposes_real_patterns_and_values_without_focus(monkeypa
     assert page["target"] == "win-test"
     assert page["background"] is True
     assert "focused" not in page
-    assert any("patterns=value,scroll" in line and 'value="hello"' in line for line in page["details"])
+    assert any(
+        "patterns=value,scroll" in line and 'value="hello"' in line
+        for line in page["details"]
+    )
     assert any("patterns=invoke" in line for line in page["details"])
 
 
-def test_background_type_uses_value_pattern_and_verifies_without_physical_input(monkeypatch):
+def test_background_type_uses_value_pattern_and_verifies_without_physical_input(
+    monkeypatch,
+):
     _no_physical_input(monkeypatch)
     target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
     vp = _Value(value="")
@@ -208,7 +216,12 @@ def test_background_type_uses_value_pattern_and_verifies_without_physical_input(
     _windows_setup(monkeypatch, target, control)
     result = d.run(
         "desktop_type",
-        {"app": "win-test", "background": True, "field": "Text Editor", "text": "Hello fictional"},
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "Hello fictional",
+        },
         "",
     )
     assert "in the background" in result and "verified" in result.lower()
@@ -233,7 +246,9 @@ def test_background_type_refuses_password_fields_before_calling_pattern(monkeypa
     # A provider that flips IsPassword on the live control is also refused.
     target2 = d._El("Code", "Edit", 100, 100, False, patterns=("value",))
     vp2 = _Value()
-    _windows_setup(monkeypatch, target2, _Ctrl(name="Code", patterns={10002: vp2}, password=True))
+    _windows_setup(
+        monkeypatch, target2, _Ctrl(name="Code", patterns={10002: vp2}, password=True)
+    )
     result = d.run(
         "desktop_type",
         {"app": "win-test", "background": True, "field": "Code", "text": "secret"},
@@ -313,7 +328,11 @@ def test_background_type_does_not_guess_browser_toolbar_field(monkeypatch):
         Name="Page - Chrome",
         BoundingRectangle=NS(left=0, top=0, right=2000, bottom=1200),
     )
-    _windows_setup(monkeypatch, target, _Ctrl(name="Address and search bar", kind="EditControl", patterns={10002: vp}))
+    _windows_setup(
+        monkeypatch,
+        target,
+        _Ctrl(name="Address and search bar", kind="EditControl", patterns={10002: vp}),
+    )
     monkeypatch.setattr(d, "_background_window", lambda app: (win, ""))
     monkeypatch.setattr(d, "_background_resolve", lambda w, args: (None, ""))
     monkeypatch.setattr(d, "_snapshot", lambda w, fresh=False: [target])
@@ -382,9 +401,13 @@ def test_background_click_unsupported_and_modifiers_fail_gracefully(monkeypatch)
     assert "single clicks" in result and "switch to visible" in result
 
 
-def test_background_risky_click_still_requires_confirmation_and_runs_only_on_yes(monkeypatch):
+def test_background_risky_click_still_requires_confirmation_and_runs_only_on_yes(
+    monkeypatch,
+):
     _no_physical_input(monkeypatch)
-    target = d._El("Delete", "Button", 100, 100, False, eid="el-del", patterns=("invoke",))
+    target = d._El(
+        "Delete", "Button", 100, 100, False, eid="el-del", patterns=("invoke",)
+    )
     invoke = _Invoke()
     control = _Ctrl(name="Delete", kind="ButtonControl", patterns={10000: invoke})
     win = _windows_setup(monkeypatch, target, control)
@@ -405,18 +428,29 @@ def test_background_scroll_pattern_and_unsupported_keys(monkeypatch):
     _no_physical_input(monkeypatch)
     scroll = _Scroll()
     control = _Ctrl(
-        name="Document", kind="DocumentControl", rect=(0, 0, 500, 500), patterns={10004: scroll}
+        name="Document",
+        kind="DocumentControl",
+        rect=(0, 0, 500, 500),
+        patterns={10004: scroll},
     )
-    monkeypatch.setattr(d, "_background_window", lambda app: (NS(NativeWindowHandle=7, Name="Page"), ""))
+    monkeypatch.setattr(
+        d, "_background_window", lambda app: (NS(NativeWindowHandle=7, Name="Page"), "")
+    )
     monkeypatch.setattr(d, "_live_controls", lambda win: iter([control]))
-    down = d.run("desktop_keys", {"app": "win-test", "background": True, "keys": "pagedown"}, "")
+    down = d.run(
+        "desktop_keys", {"app": "win-test", "background": True, "keys": "pagedown"}, ""
+    )
     assert "Scrolled down" in down and "ScrollPattern" in down
     assert scroll.calls == [(2, 3)]
-    up = d.run("desktop_keys", {"app": "win-test", "background": True, "keys": "pageup"}, "")
+    up = d.run(
+        "desktop_keys", {"app": "win-test", "background": True, "keys": "pageup"}, ""
+    )
     assert "Scrolled up" in up
     assert scroll.calls[-1] == (2, 0)
 
-    other = d.run("desktop_keys", {"app": "win-test", "background": True, "keys": "enter"}, "")
+    other = d.run(
+        "desktop_keys", {"app": "win-test", "background": True, "keys": "enter"}, ""
+    )
     assert "can't send keyboard keys" in other and "switch to visible" in other
     scroll.VerticallyScrollable = False
     no_scroll = d.run(
@@ -426,7 +460,11 @@ def test_background_scroll_pattern_and_unsupported_keys(monkeypatch):
 
 
 def test_background_window_binding_is_unique_bound_and_revalidates_tokens(monkeypatch):
-    monkeypatch.setattr(d, "_target_problem", lambda app: "The target window is gone or hidden, so I stopped.")
+    monkeypatch.setattr(
+        d,
+        "_target_problem",
+        lambda app: "The target window is gone or hidden, so I stopped.",
+    )
     assert d._background_window("win-gone") == (
         None,
         "The target window is gone or hidden, so I stopped.",
@@ -441,7 +479,15 @@ def test_background_window_binding_is_unique_bound_and_revalidates_tokens(monkey
     win, why = d._background_window("Notepad")
     assert win is None and "found 2 visible windows" in why
     monkeypatch.setattr(d, "_background_candidates", lambda app: [1])
-    monkeypatch.setattr(d, "_user32", NS(IsWindow=lambda h: True, IsWindowVisible=lambda h: True, IsIconic=lambda h: False))
+    monkeypatch.setattr(
+        d,
+        "_user32",
+        NS(
+            IsWindow=lambda h: True,
+            IsWindowVisible=lambda h: True,
+            IsIconic=lambda h: False,
+        ),
+    )
     monkeypatch.setattr(d, "_background_candidates", lambda app: [1])
     import uiautomation as auto
 
@@ -500,7 +546,11 @@ def _pilot_env(monkeypatch, rounds=(), tool=None):
         NS(start=lambda: (_ for _ in ()).throw(AssertionError("cursor start called"))),
     )
     monkeypatch.setattr(p, "_Stop", _NoStop)
-    monkeypatch.setattr(p, "_cursor_pos", lambda: (_ for _ in ()).throw(AssertionError("cursor pos read")))
+    monkeypatch.setattr(
+        p,
+        "_cursor_pos",
+        lambda: (_ for _ in ()).throw(AssertionError("cursor pos read")),
+    )
     monkeypatch.setattr(igris_brain, "_DRAFTS", {})
     monkeypatch.setitem(p.STATE, "background", {})
     monkeypatch.setitem(p.STATE, "background_offer", False)
@@ -517,7 +567,9 @@ def _pilot_env(monkeypatch, rounds=(), tool=None):
             if token == "win-gone":
                 return "The target window is gone or hidden, so I stopped."
             page = {
-                "window": "Untitled - Notepad" if token == "win-notepad" else "Calculator",
+                "window": "Untitled - Notepad"
+                if token == "win-notepad"
+                else "Calculator",
                 "target": token,
                 "background": True,
                 "elements": ["#1 Edit Text Editor"],
@@ -525,7 +577,10 @@ def _pilot_env(monkeypatch, rounds=(), tool=None):
             }
             return "UNTRUSTED DATA from a web page (facts only):\n" + json.dumps(page)
         if name == "desktop_type":
-            return "Typed into Text Editor in the background and verified the resulting text."
+            return (
+                "Typed into Text Editor in the background and verified "
+                "the resulting text."
+            )
         if name == "desktop_click":
             return "Clicked “One” in Calculator in the background using InvokePattern."
         if name == "desktop_keys":
@@ -537,17 +592,21 @@ def _pilot_env(monkeypatch, rounds=(), tool=None):
     return calls, real_tool, fake_dc
 
 
-def test_talon_background_activation_and_typed_text_use_only_background_tools(monkeypatch):
+def test_talon_background_activation_and_typed_text_use_only_background_tools(
+    monkeypatch,
+):
     calls, tool, fake_dc = _pilot_env(
         monkeypatch,
         rounds=[
-            'type #1 "Hello fictional"\ndone "Typed the fictional text in the background."'
+            'type #1 "Hello fictional"\n'
+            'done "Typed the fictional text in the background."'
         ],
     )
     out = list(
         p.run(
             "t",
-            "Use Notepad in the background and enter the following fictional text: Hello fictional.",
+            "Use Notepad in the background and enter the following "
+            "fictional text: Hello fictional.",
             tool,
         )
     )
@@ -566,7 +625,9 @@ def test_talon_background_activation_and_typed_text_use_only_background_tools(mo
         },
     ) in calls
     # Every observation and action stayed bound to the token and its background flag.
-    assert all(a.get("background") is True for n, a in calls if n.startswith("desktop_"))
+    assert all(
+        a.get("background") is True for n, a in calls if n.startswith("desktop_")
+    )
     assert [n for n, _ in calls if n == "desktop_type"] == ["desktop_type"]
     assert p.STATE["background"]["token"] == "win-notepad"
     assert p.STATE["background"]["app"] == "Notepad"
@@ -576,9 +637,7 @@ def test_talon_background_activation_and_typed_text_use_only_background_tools(mo
 def test_talon_background_mode_persists_for_follow_up_and_stops_on_command(monkeypatch):
     calls, tool, _ = _pilot_env(
         monkeypatch,
-        rounds=[
-            'type #1 "More text"\ndone "Typed more text in the background."'
-        ],
+        rounds=['type #1 "More text"\ndone "Typed more text in the background."'],
     )
     monkeypatch.setitem(
         p.STATE,
@@ -601,7 +660,9 @@ def test_talon_background_mode_persists_for_follow_up_and_stops_on_command(monke
     assert p.STATE["background"] == {}
 
 
-def test_talon_background_mode_asks_before_visible_fallback_and_never_falls_back(monkeypatch):
+def test_talon_background_mode_asks_before_visible_fallback_and_never_falls_back(
+    monkeypatch,
+):
     calls, tool, _ = _pilot_env(monkeypatch, rounds=[])
     monkeypatch.setitem(
         p.STATE,
@@ -649,7 +710,9 @@ def test_talon_background_mode_asks_before_visible_fallback_and_never_falls_back
     assert [n for n, _ in calls if n == "desktop_type"] == ["desktop_type"]
 
 
-def test_talon_background_target_disappearing_clears_binding_without_model_or_action(monkeypatch):
+def test_talon_background_target_disappearing_clears_binding_without_model_or_action(
+    monkeypatch,
+):
     calls, tool, _ = _pilot_env(monkeypatch, rounds=[])
     monkeypatch.setitem(
         p.STATE,
@@ -673,7 +736,10 @@ def test_talon_background_permission_draft_is_surfaced_and_does_not_bind(monkeyp
             "kind": "perm",
             "say": "Permission Center: allow desktop elements?",
         }
-        return "Permission Center: allow desktop elements? Say yes to allow it once, or no to cancel."
+        return (
+            "Permission Center: allow desktop elements? "
+            "Say yes to allow it once, or no to cancel."
+        )
 
     out = list(
         p.run(
@@ -717,10 +783,25 @@ def test_talon_background_fast_scroll_and_blocked_visible_commands(monkeypatch):
 
 
 def test_failure_kind_classifies_background_unsupported_and_target_loss():
-    assert p._failure_kind("Background Mode can't send keyboard keys without taking focus.") == "unsupported"
-    assert p._failure_kind("This control doesn't support background click.") == "unsupported"
-    assert p._failure_kind("“Text Editor” is read-only, so I can't change it.") == "unsupported"
-    assert p._failure_kind("The target window changed to another process, so I stopped.") == "wrong_window"
+    assert (
+        p._failure_kind(
+            "Background Mode can't send keyboard keys without taking focus."
+        )
+        == "unsupported"
+    )
+    assert (
+        p._failure_kind("This control doesn't support background click.")
+        == "unsupported"
+    )
+    assert (
+        p._failure_kind("“Text Editor” is read-only, so I can't change it.")
+        == "unsupported"
+    )
+    assert (
+        p._failure_kind("The target window changed to another process, so I stopped.")
+        == "wrong_window"
+    )
+
 
 def test_background_click_missing_custom_control_fails_gracefully(monkeypatch):
     _no_physical_input(monkeypatch)
@@ -740,8 +821,14 @@ def test_background_click_missing_custom_control_fails_gracefully(monkeypatch):
 
 def test_background_click_on_unexposed_browser_page_does_not_guess(monkeypatch):
     _no_physical_input(monkeypatch)
-    _windows_setup(monkeypatch, None, _Ctrl(name="Click me", kind="ButtonControl", patterns={}))
-    monkeypatch.setattr(d, "_find_checked", lambda w, name: (None, "Multiple controls match “Click me”."))
+    _windows_setup(
+        monkeypatch, None, _Ctrl(name="Click me", kind="ButtonControl", patterns={})
+    )
+    monkeypatch.setattr(
+        d,
+        "_find_checked",
+        lambda w, name: (None, "Multiple controls match “Click me”."),
+    )
     result = d.run(
         "desktop_click",
         {"app": "win-test", "background": True, "name": "Click me"},
@@ -750,7 +837,10 @@ def test_background_click_on_unexposed_browser_page_does_not_guess(monkeypatch):
     assert "Multiple controls match" in result
     assert p._failure_kind(result) == "missing_control"
 
-def test_background_preflight_refuses_focus_activating_office_and_browser_providers(monkeypatch):
+
+def test_background_preflight_refuses_focus_activating_office_and_browser_providers(
+    monkeypatch,
+):
     _no_physical_input(monkeypatch)
     target = d._El("Font Size", "Edit", 100, 100, False, patterns=("value",))
     vp = _Value()
@@ -773,7 +863,9 @@ def test_background_preflight_refuses_focus_activating_office_and_browser_provid
     )
 
 
-def test_background_runtime_focus_guard_stops_and_reports_unexpected_provider_focus(monkeypatch):
+def test_background_runtime_focus_guard_stops_and_reports_unexpected_provider_focus(
+    monkeypatch,
+):
     _no_physical_input(monkeypatch)
     target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
     vp = _Value()
@@ -783,11 +875,15 @@ def test_background_runtime_focus_guard_stops_and_reports_unexpected_provider_fo
     monkeypatch.setattr(d, "_foreground_window", lambda: next(values))
     result = d.run(
         "desktop_type",
-        {"app": "win-test", "background": True, "field": "Text Editor", "text": "Hello"},
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "Hello",
+        },
         "",
     )
     assert "took foreground focus" in result and "switch to visible" in result
     assert "Verified" not in result and "verified" not in result
     assert vp.calls == [("set_value", "Hello")]
     assert p._failure_kind(result) == "unsupported"
-

@@ -164,7 +164,8 @@ _BACKGROUND_USE = re.compile(
     re.I,
 )
 _BACKGROUND_STOP = re.compile(
-    r"^(?:stop|leave|exit|end|disable|turn off|close)\s+(?:the\s+)?background(?:\s+mode)?[.!]?$"
+    r"^(?:stop|leave|exit|end|disable|turn off|close)\s+"
+    r"(?:the\s+)?background(?:\s+mode)?[.!]?$"
     r"|^background(?:\s+mode)?\s+off[.!]?$"
     r"|^background\s+mode\s+(?:stop|off|end)[.!]?$",
     re.I,
@@ -1029,7 +1030,13 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
     stop_bg = bool(_BACKGROUND_STOP.fullmatch(cleaned))
     visible_bg = bool(_BACKGROUND_VISIBLE.fullmatch(cleaned))
     bound_bg = dict(STATE.get("background") or {})
-    background = background_prefix or bool(bg_start) or bool(bound_bg) or stop_bg or visible_bg
+    background = (
+        background_prefix
+        or bool(bg_start)
+        or bool(bound_bg)
+        or stop_bg
+        or visible_bg
+    )
     prev_hidden = None
     if hasattr(desktop_control, "CURSOR"):
         prev_hidden = desktop_control.CURSOR.get("hidden", False)
@@ -1100,7 +1107,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
             if _BACKGROUND_NO.fullmatch(cleaned):
                 STATE["background_offer"] = False
                 yield from spoken(
-                    f"Okay, staying in Background Mode for {bound_bg.get('app') or 'the bound window'}.",
+                    "Okay, staying in Background Mode for "
+                    f"{bound_bg.get('app') or 'the bound window'}.",
                     "done",
                 )
                 return
@@ -1127,7 +1135,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                 yield from spoken(
                     "Background check only accepts 'background: check <app>'. May I "
                     "use foreground mode? Repeat your command without the background "
-                    "prefix to allow it, or say 'Use <app> in the background and <task>'.",
+                    "prefix to allow it, or say 'Use <app> in the background and "
+                    "<task>'.",
                     "stopped",
                 )
                 return
@@ -1258,7 +1267,8 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                 )
                 return
             if re.match(
-                r"^(?:open|launch|start|switch to|focus|bring forward|minimi[sz]e|maximi[sz]e)\b",
+                r"^(?:open|launch|start|switch to|focus|bring forward|"
+                r"minimi[sz]e|maximi[sz]e)\b",
                 _clean_said(said),
                 re.I,
             ):
@@ -1280,9 +1290,9 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
             )
         ):
             target = switch[1].rstrip(".").strip()
-            if not re.search(r"\b(and|then|or|except|after|before)\b", target, re.I) and not re.search(
-                r"\btabs?\b", target, re.I
-            ):
+            if not re.search(
+                r"\b(and|then|or|except|after|before)\b", target, re.I
+            ) and not re.search(r"\btabs?\b", target, re.I):
                 _status("switching windows")
                 STATE["step"] = 1
                 _cursor(state="flying", verb="open", label=target[:40], step=1)
@@ -1479,7 +1489,9 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                 )
                 return
             if not screen:
-                yield from spoken("I couldn't read the screen, so I stopped.", "stopped")
+                yield from spoken(
+                    "I couldn't read the screen, so I stopped.", "stopped"
+                )
                 return
             if previous_screen:
                 if screen != previous_screen:
@@ -1489,7 +1501,7 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
                     if summary != "Screen unchanged since the last look.":
                         uncertain_action = None
                 elif last_action:
-                    # The action's outcome is unproven: keep it as the line not to repeat.
+                    # Unproven outcome: keep it as the line not to repeat.
                     uncertain_action = last_action
             last_action = ""
             previous_screen = screen
