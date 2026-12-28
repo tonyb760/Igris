@@ -17,6 +17,7 @@ import ctypes
 import ctypes.wintypes as w
 import functools
 import hashlib
+import json
 import math
 import os
 import re
@@ -39,7 +40,11 @@ TOOLS = [
                     "app": {
                         "type": "string",
                         "description": "App name, e.g. Edge, File Explorer, Settings, Notepad; empty = the active window",
-                    }
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "Read a specific background window via UI Automation without taking focus or using the mouse/keyboard.",
+                    },
                 },
             },
         },
@@ -62,6 +67,10 @@ TOOLS = [
                     "app": {"type": "string"},
                     "double": {"type": "boolean"},
                     "right": {"type": "boolean"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Use a supported semantic UI Automation pattern in the bound background window instead of the mouse.",
+                    },
                 },
             },
         },
@@ -105,6 +114,10 @@ TOOLS = [
                     },
                     "field": {"type": "string"},
                     "app": {"type": "string"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Set the value with ValuePattern in the bound background window instead of typing with the keyboard.",
+                    },
                 },
                 "required": ["text"],
             },
@@ -117,7 +130,14 @@ TOOLS = [
             "description": "Press a real key or shortcut in a desktop app, e.g. 'f12', 'ctrl+s', 'ctrl+shift+i', 'enter', 'alt+tab'.",
             "parameters": {
                 "type": "object",
-                "properties": {"keys": {"type": "string"}, "app": {"type": "string"}},
+                "properties": {
+                    "keys": {"type": "string"},
+                    "app": {"type": "string"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Use a semantic UI Automation pattern in the bound background window instead of physical keys.",
+                    },
+                },
                 "required": ["keys"],
             },
         },
@@ -730,6 +750,12 @@ _APPS = {
     "calculator": "calculatorapp",
     "notepad": "notepad",
     "excel": "excel",
+    "word": "winword",
+    "winword": "winword",
+    "powerpoint": "powerpnt",
+    "powerpnt": "powerpnt",
+    "outlook": "outlook",
+    "onenote": "onenote",
     "snipping tool": "snippingtool",
     "terminal": "windowsterminal",
 }
@@ -891,6 +917,7 @@ class _El(NamedTuple):
     offscreen: bool = False
     actions: tuple[str, ...] = ()
     region: str = ""  # rough position inside the window (top-left, center...)
+    patterns: tuple[str, ...] = ()  # actual UIA patterns reported by the provider
 
 
 # A window is read in ONE cached UI Automation call (only the controls a screen
@@ -916,6 +943,7 @@ _PROPS = (
     30041,
     30043,
     30028,
+    30034,
 )
 
 
@@ -977,6 +1005,21 @@ def _actions_for(e: Any, kind: str, enabled: bool, local: str) -> tuple[str, ...
     if _cached_flag(e, 30028, False) or kind in {"MenuItemControl", "ComboBoxControl"}:
         acts.append("expand")
     return tuple(dict.fromkeys(acts))
+
+
+_PATTERN_PROPS = (
+    (30031, "invoke"),
+    (30043, "value"),
+    (30036, "select"),
+    (30041, "toggle"),
+    (30028, "expand_collapse"),
+    (30034, "scroll"),
+)
+
+
+def _patterns_for(e: Any) -> tuple[str, ...]:
+    """Actual pattern availability flags from the provider (not type guesses)."""
+    return tuple(name for prop, name in _PATTERN_PROPS if _cached_flag(e, prop, False))
 
 
 def _element_id(e: Any, kind: str, name: str, rect: Any) -> str:
@@ -1097,6 +1140,7 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
                     is_offscreen or not on_screen,
                     _actions_for(e, kind, is_enabled, local),
                     _relative_region(r, box),
+                    _patterns_for(e),
                 )
                 if not name or not (
                     into
@@ -1637,6 +1681,645 @@ def _target_at(target: _El) -> bool:
     return False
 
 
+# -- background mode (UI Automation patterns only, no input injection) -------------
+
+
+_PATTERN_IDS = {
+    "invoke": 10000,
+    "value": 10002,
+    "expand_collapse": 10005,
+    "scroll": 10004,
+    "select": 10010,
+    "toggle": 10015,
+}
+_BACKGROUND_PATTERN_HINTS = (
+    "Would you like me to switch to visible Talon mode? "
+    "Say 'use visible mode' to switch, then repeat the request."
+)
+
+
+# Providers below activate/raise their app window when semantic patterns run.
+# Background Mode refuses them before execution instead of stealing foreground.
+_FOCUS_ACTIVATING_APPS = {
+    "excel.exe",
+    "winword.exe",
+    "powerpnt.exe",
+    "outlook.exe",
+    "onenote.exe",
+    "msedge.exe",
+    "chrome.exe",
+    "brave.exe",
+    "firefox.exe",
+    "opera.exe",
+    "vivaldi.exe",
+}
+
+
+def _background_exe(win: Any) -> str:
+    try:
+        hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+        pid = _window_pid(hwnd)
+        return psutil.Process(pid).name().lower() if pid > 0 else ""
+    except Exception:  # noqa: BLE001 - unknown/synthetic window
+        return ""
+
+
+def _foreground_window() -> int:
+    try:
+        return int(_user32.GetForegroundWindow() or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _background_focus_guard(win: Any, before: int | None = None) -> str:
+    """Preflight known focus-stealing providers and verify focus didn't change."""
+    if before is None:
+        exe = _background_exe(win)
+        if exe in _FOCUS_ACTIVATING_APPS:
+            return (
+                f"{exe} activates its window when UI Automation patterns run, so "
+                "Background Mode won't use those patterns without foreground focus. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return ""
+    after = _foreground_window()
+    if before and after != before:
+        return (
+            f"Background Mode stopped: {getattr(win, 'Name', 'the app')} took "
+            "foreground focus while the UI Automation pattern ran, so I won't "
+            "continue as a background action. " + _BACKGROUND_PATTERN_HINTS
+        )
+    return ""
+
+
+def _background_cancel() -> str:
+    from igris.server import pilot_mode
+
+    return pilot_mode.input_cancel_reason()
+
+
+def _background_candidates(app: str) -> list[int]:
+    """Visible, non-minimised windows belonging to *app* (no focus/launch)."""
+    want = (app or "").strip()
+    if not want or want.casefold() in {"active", "current", "this"}:
+        return []
+    out: list[int] = []
+    seen: set[int] = set()
+    for hwnd in window_handles_for_app(want):
+        h = int(hwnd)
+        if h in seen:
+            continue
+        seen.add(h)
+        try:
+            if (
+                _user32.IsWindow(h)
+                and _user32.IsWindowVisible(h)
+                and not _user32.IsIconic(h)
+            ):
+                out.append(h)
+        except Exception:  # noqa: BLE001 - closed mid-enumeration
+            continue
+    return out
+
+
+def _background_window(app: str) -> tuple[Any | None, str]:
+    """Resolve a bound token or a unique named window without taking focus."""
+    import uiautomation as auto
+
+    text = str(app or "").strip()
+    if text.startswith(_TARGET_PREFIX):
+        if problem := _target_problem(text):
+            return None, problem
+        try:
+            hwnd = int(_TARGETS[text]["hwnd"])
+            win = auto.ControlFromHandle(hwnd)
+            if win is not None and int(win.NativeWindowHandle) == hwnd:
+                return win, ""
+        except Exception:  # noqa: BLE001 - treated as gone
+            pass
+        return None, "The background window disappeared, so I stopped."
+    if not text or text.casefold() in {"active", "current", "this"}:
+        return (
+            None,
+            "Background Mode needs a specific app name and never uses the active window.",
+        )
+    handles = _background_candidates(text)
+    if not handles:
+        return (
+            None,
+            f"I couldn't find one visible running window for {text}. "
+            "Background Mode does not launch apps or take focus.",
+        )
+    if len(handles) > 1:
+        return (
+            None,
+            f"I found {len(handles)} visible windows for {text}. Background Mode needs "
+            "one specific window; close the extra windows or use visible Talon mode.",
+        )
+    win = auto.ControlFromHandle(handles[0])
+    if win is None or int(win.NativeWindowHandle) != handles[0]:
+        return None, "The background window disappeared, so I stopped."
+    return win, ""
+
+
+def _live_controls(win: Any):
+    """Yield live UIA Control wrappers under *win* (same UIA tree, fresh)."""
+    import uiautomation as auto
+
+    try:
+        items = auto.WalkControl(win, maxDepth=15)
+    except Exception:  # noqa: BLE001 - closed window
+        return
+    for item in items:
+        yield item[0] if isinstance(item, tuple) else item
+
+
+def _live_matches(c: Any, target: _El) -> bool:
+    try:
+        kind = (getattr(c, "ControlTypeName", "") or "").removesuffix("Control")
+        expected_kind = "Text" if target.type == "Heading" else target.type
+        if kind != expected_kind:
+            return False
+        name = (getattr(c, "Name", "") or "").strip()
+        if _norm_label(name) != _norm_label(target.name):
+            return False
+        r = getattr(c, "BoundingRectangle", None)
+        if r is None:
+            return False
+        cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        if abs(cx - target.x) > 12 or abs(cy - target.y) > 12:
+            return False
+        if expected_kind == "Edit" and bool(getattr(c, "IsPassword", False)) != target.password:
+            return False
+        return True
+    except Exception:  # noqa: BLE001 - provider node vanished
+        return False
+
+
+def _find_live_control(win: Any, target: _El) -> Any | None:
+    for c in _live_controls(win):
+        if _live_matches(c, target):
+            return c
+    return None
+
+
+def _live_pattern(control: Any, name: str) -> Any | None:
+    import uiautomation as auto
+
+    pid = _PATTERN_IDS.get(name)
+    if pid is None:
+        return None
+    getter = getattr(control, "GetPattern", None)
+    if callable(getter):
+        try:
+            pattern = getter(pid)
+            if pattern is not None:
+                return pattern
+        except Exception:  # noqa: BLE001 - unsupported/broken provider
+            return None
+    raw = getattr(control, "Element", control)
+    getter = getattr(raw, "GetCurrentPattern", None) or getattr(raw, "GetPattern", None)
+    if not callable(getter):
+        return None
+    try:
+        raw_pattern = getter(pid)
+        if raw_pattern is None:
+            return None
+        create = getattr(auto, "CreatePattern", None)
+        return create(pid, raw_pattern) if callable(create) else raw_pattern
+    except Exception:  # noqa: BLE001 - provider doesn't support the pattern
+        return None
+
+
+def _pattern_ok(result: Any) -> bool:
+    if isinstance(result, bool):
+        return result
+    if result is None:
+        return False
+    try:
+        return int(result) == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _background_control(control: Any, target: _El) -> tuple[Any | None, str]:
+    if target is None:
+        return None, "I couldn't find that control in the background window."
+    if not target.enabled:
+        return None, f"“{target.name}” is disabled, so I won't operate on it."
+    if target.password:
+        return None, "That's a password field, so I won't operate on it. Please do that yourself."
+    if control is None:
+        return None, "The background control changed or is no longer there, so I stopped."
+    if getattr(control, "IsEnabled", True) is False:
+        return None, f"“{target.name}” is disabled, so I won't operate on it."
+    if target.password or getattr(control, "IsPassword", False):
+        return None, "That's a password field, so I won't operate on it. Please do that yourself."
+    return control, ""
+
+
+def _background_resolve(win: Any, args: dict[str, Any]) -> tuple[_El | None, str]:
+    if args.get("id") is not None:
+        return _numbered(win, args["id"])
+    if args.get("element_id"):
+        return _el_by_id(win, str(args["element_id"]))
+    name = str(args.get("name") or args.get("field") or "").strip()
+    if name:
+        return _find_checked(win, name)
+    return None, ""
+
+
+def _background_values(win: Any, shown: list[_El]) -> dict[int, str]:
+    """Current ValuePattern values for non-password fields in a background read."""
+    needed = [
+        (i, e)
+        for i, e in enumerate(shown, 1)
+        if "value" in e.patterns and not e.password and e.enabled
+    ]
+    if not needed:
+        return {}
+    live = list(_live_controls(win))
+    values: dict[int, str] = {}
+    for i, target in needed:
+        control = next((c for c in live if _live_matches(c, target)), None)
+        if control is None or getattr(control, "IsPassword", False):
+            continue
+        pattern = _live_pattern(control, "value")
+        if pattern is None:
+            continue
+        try:
+            value = getattr(pattern, "Value", None)
+        except Exception:  # noqa: BLE001
+            value = None
+        if isinstance(value, str) and value:
+            values[i] = value
+    return values
+
+
+def _background_elements(win: Any, app: str, args: dict[str, Any]) -> dict[str, Any] | str:
+    rich = bool(args.get("rich"))
+    settled = None
+    if args.get("settle"):
+        win, settled = _settle_window(app, win)
+    if app.startswith(_TARGET_PREFIX):
+        if problem := _target_problem(app):
+            return problem
+    else:
+        handles = _background_candidates(app)
+        if handles != [int(win.NativeWindowHandle)]:
+            return "The background window changed, so I stopped."
+    shown = _SHOWN[int(win.NativeWindowHandle)] = (
+        settled[:120] if settled is not None else _elements(win)
+    )
+    items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
+    token = _register_window_token(win)
+    values = _background_values(win, shown)
+    page: dict[str, Any] = {
+        "window": win.Name,
+        "elements": items,
+        "background": True,
+    }
+    if token:
+        page["target"] = token
+    if rich:
+        disabled = [
+            f"#{i} {e.type} {e.name[:60]}"
+            for i, e in enumerate(shown, 1)
+            if not e.enabled
+        ]
+        if disabled:
+            page["disabled"] = disabled
+        details = []
+        for i, e in enumerate(shown, 1):
+            bits = [f"{i}:"]
+            if e.eid:
+                bits.append(e.eid)
+            if e.region:
+                bits.append(e.region)
+            bits.append("patterns=" + (",".join(e.patterns) if e.patterns else "none"))
+            if not e.enabled:
+                bits.append("disabled")
+            if e.offscreen:
+                bits.append("offscreen")
+            if i in values:
+                bits.append("value=" + json.dumps(values[i][:500]))
+            details.append(" ".join(bits))
+        if details:
+            page["details"] = details
+        if dialogs := sorted(_visible_dialogs(win)):
+            page["dialogs"] = dialogs
+    if texts := _texts(win, limit=25 if rich else 15, browser=rich):
+        page["text"] = texts
+    return {"page": page}
+
+
+def _background_click(
+    win: Any, app: str, args: dict[str, Any], confirmed: bool = False
+) -> Any:
+    if reason := _background_cancel():
+        return reason
+    target, why = _background_resolve(win, args)
+    if target is None:
+        if why:
+            return why
+        wanted = str(args.get("name") or "").strip()
+        if wanted:
+            return (
+                f"I couldn't find a background-accessible control named “{wanted}” in "
+                f"{win.Name}. Background Mode can't use the mouse or act on "
+                "custom-rendered controls that UI Automation doesn't expose. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return f"Name a control to click in the background window. {_BACKGROUND_PATTERN_HINTS}"
+    if args.get("double") or args.get("right"):
+        return (
+            "Background Mode only supports semantic single clicks, not right-click or "
+            "double-click. " + _BACKGROUND_PATTERN_HINTS
+        )
+    control = _find_live_control(win, target)
+    control, why = _background_control(control, target)
+    if control is None:
+        return why
+    if refusal := _background_focus_guard(win):
+        return refusal
+    if not confirmed and target.type not in _TEXT_BOXES and _RISKY.search(
+        target.name or str(args.get("name") or "")
+    ):
+        payload = {
+            "background": True,
+            "app": app,
+            "id": args.get("id"),
+            "element_id": target.eid or str(args.get("element_id") or ""),
+            "name": target.name,
+            "double": False,
+            "right": False,
+        }
+        return {
+            "confirm": f"I'm about to click “{target.name}” in {win.Name} in the background. "
+            "That may delete, send, buy, install or change something. Say yes to click it, or cancel.",
+            "action": "click",
+            "args": payload,
+        }
+    preferred = (
+        ["toggle", "invoke", "select"]
+        if target.type == "CheckBox"
+        else ["select", "toggle", "invoke"]
+        if target.type in {"RadioButton", "TabItem", "ListItem", "TreeItem"}
+        else ["expand_collapse", "invoke", "select", "toggle"]
+        if target.type in {"MenuItem", "ComboBox"}
+        else ["invoke", "select", "toggle", "expand_collapse"]
+    )
+    for name in preferred:
+        pattern = _live_pattern(control, name)
+        if pattern is None:
+            continue
+        fg_before = _foreground_window()
+        try:
+            if name == "invoke":
+                if not callable(getattr(pattern, "Invoke", None)):
+                    continue
+                ok = _pattern_ok(pattern.Invoke())
+                verb = f"Clicked “{target.name}” in {win.Name} in the background using InvokePattern."
+            elif name == "select":
+                if not callable(getattr(pattern, "Select", None)):
+                    continue
+                ok = _pattern_ok(pattern.Select())
+                verb = f"Selected “{target.name}” in {win.Name} in the background using SelectionItemPattern."
+            elif name == "toggle":
+                if not callable(getattr(pattern, "Toggle", None)):
+                    continue
+                ok = _pattern_ok(pattern.Toggle())
+                verb = f"Toggled “{target.name}” in {win.Name} in the background using TogglePattern."
+            else:
+                state = getattr(pattern, "ExpandCollapseState", None)
+                if state in (1, 2):
+                    if not callable(getattr(pattern, "Collapse", None)):
+                        continue
+                    ok = _pattern_ok(pattern.Collapse())
+                    verb = f"Collapsed “{target.name}” in {win.Name} in the background using ExpandCollapsePattern."
+                else:
+                    if not callable(getattr(pattern, "Expand", None)):
+                        continue
+                    ok = _pattern_ok(pattern.Expand())
+                    verb = f"Expanded “{target.name}” in {win.Name} in the background using ExpandCollapsePattern."
+        except Exception:  # noqa: BLE001 - provider raised: try the next safe pattern
+            continue
+        if refusal := _background_focus_guard(win, fg_before):
+            return refusal
+        if ok:
+            if reason := _background_cancel():
+                return reason
+            _invalidate(win)
+            return verb
+    return (
+        f"This control doesn't support background click (no supported Invoke, "
+        f"SelectionItem, Toggle or ExpandCollapse pattern). {_BACKGROUND_PATTERN_HINTS}"
+    )
+
+
+def _norm_text(text: Any) -> str:
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _looks_like_main_text_field(target: _El, win: Any) -> bool:
+    """Only infer a target for text entry when it is clearly the main editor."""
+    if target.type == "Document":
+        return True
+    name = (target.name or "").casefold()
+    if any(
+        word in name
+        for word in ("text editor", "document", "content", "message body")
+    ):
+        return True
+    try:
+        box = win.BoundingRectangle
+        window_area = max(1, (box.right - box.left) * (box.bottom - box.top))
+        return target.w * target.h >= window_area * 0.2
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _background_type(win: Any, app: str, args: dict[str, Any]) -> str:
+    if reason := _background_cancel():
+        return reason
+    text = str(args.get("text", ""))[:2000]
+    field = str(args.get("field") or args.get("name") or "").strip()
+    if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+        return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
+    target, why = _background_resolve(win, args)
+    if (
+        target is None
+        and not why
+        and not field
+        and args.get("id") is None
+        and not args.get("element_id")
+    ):
+        snapshot = _snapshot(win, fresh=True)
+        candidates = [
+            e for e in snapshot if e.enabled and not e.password and "value" in e.patterns
+        ]
+        if len(candidates) == 1 and _looks_like_main_text_field(candidates[0], win):
+            target = candidates[0]
+        elif len(candidates) == 1:
+            return (
+                "Name the field to type into in the background; I won't guess a "
+                "toolbar or browser field. " + _BACKGROUND_PATTERN_HINTS
+            )
+        elif not candidates:
+            return (
+                "This window has no writable field with a ValuePattern, so I can't enter "
+                "text in the background. " + _BACKGROUND_PATTERN_HINTS
+            )
+        else:
+            return (
+                "More than one writable field is available in the background window; "
+                "tell me which field by number, element id, or name."
+            )
+    elif target is None:
+        if why:
+            return why
+        return (
+            f"I couldn't find a field called {field} in {win.Name}. Background Mode "
+            "can't use the mouse or act on controls that UI Automation doesn't expose. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    if target is None:
+        if why:
+            return why
+        return f"I couldn't find a field called {field} in {win.Name}."
+    if target.password or re.search(
+        r"pass(word|code)|\bpin\b|otp|cvv|card number", target.name or "", re.I
+    ):
+        return "That's a password field, so I won't type into it. Please type it yourself."
+    if not target.enabled:
+        return f"“{target.name or field}” is disabled, so I won't type into it."
+    control = _find_live_control(win, target)
+    control, why = _background_control(control, target)
+    if control is None:
+        return why
+    if refusal := _background_focus_guard(win):
+        return refusal
+    pattern = _live_pattern(control, "value")
+    if pattern is None:
+        return (
+            "This control doesn't support background text entry (ValuePattern is "
+            "unavailable). " + _BACKGROUND_PATTERN_HINTS
+        )
+    try:
+        if bool(getattr(pattern, "IsReadOnly", False)):
+            return (
+                f"“{target.name or field}” is read-only, so I can't change it in the "
+                "background. " + _BACKGROUND_PATTERN_HINTS
+            )
+    except Exception:  # noqa: BLE001 - proceed to SetValue which will fail closed
+        pass
+    fg_before = _foreground_window()
+    try:
+        result = pattern.SetValue(text)
+    except Exception:  # noqa: BLE001
+        return "Background text entry failed, so I stopped."
+    if refusal := _background_focus_guard(win, fg_before):
+        return refusal
+    if not _pattern_ok(result):
+        return f"Windows didn't accept background text entry in {win.Name}, so I stopped."
+    if reason := _background_cancel():
+        return reason
+    _invalidate(win)
+    label = target.name or field or win.Name
+    value: Any = None
+    try:
+        fresh_control = _find_live_control(win, target) or control
+        fresh_pattern = _live_pattern(fresh_control, "value") or pattern
+        value = getattr(fresh_pattern, "Value", None)
+    except Exception:  # noqa: BLE001
+        value = None
+    if value is not None:
+        if _norm_text(value) == _norm_text(text):
+            return f"Typed into {label} in the background and verified the resulting text."
+        return (
+            f"Windows accepted the background input into {label}, but the resulting "
+            "text did not match. Please check the field."
+        )
+    return (
+        f"Typed into {label} in the background. Windows accepted the input; the "
+        "pattern does not report a value to verify."
+    )
+
+
+def _background_scroll(win: Any, direction: str) -> str:
+    if reason := _background_cancel():
+        return reason
+    if refusal := _background_focus_guard(win):
+        return refusal
+    best_pat = None
+    best_area = -1
+    best_name = ""
+    for control in _live_controls(win):
+        pattern = _live_pattern(control, "scroll")
+        if pattern is None:
+            continue
+        try:
+            if not bool(getattr(pattern, "VerticallyScrollable", False)):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        rect = getattr(control, "BoundingRectangle", None)
+        try:
+            area = (rect.right - rect.left) * (rect.bottom - rect.top)
+        except Exception:  # noqa: BLE001
+            area = 0
+        if area > best_area:
+            best_area, best_pat = area, pattern
+            best_name = (getattr(control, "Name", "") or "").strip()
+    if best_pat is None:
+        return (
+            "This window doesn't support background scrolling (no vertically "
+            "scrollable ScrollPattern). " + _BACKGROUND_PATTERN_HINTS
+        )
+    try:
+        before = getattr(best_pat, "VerticalScrollPercent", None)
+    except Exception:  # noqa: BLE001
+        before = None
+    amount = 0 if direction == "up" else 3  # LargeDecrement / LargeIncrement
+    fg_before = _foreground_window()
+    try:
+        result = best_pat.Scroll(2, amount)  # NoAmount horizontally
+    except Exception:  # noqa: BLE001
+        return "Background scrolling failed, so I stopped."
+    if refusal := _background_focus_guard(win, fg_before):
+        return refusal
+    if not _pattern_ok(result):
+        return "Windows didn't scroll that window in the background, so I stopped."
+    if reason := _background_cancel():
+        return reason
+    _invalidate(win)
+    try:
+        after = getattr(best_pat, "VerticalScrollPercent", None)
+    except Exception:  # noqa: BLE001
+        after = None
+    label = best_name or win.Name
+    if before is not None and after is not None and abs(float(after) - float(before)) < 0.01:
+        return (
+            f"Scrolled {direction} in {win.Name} in the background using ScrollPattern "
+            f"(position stayed at {after})."
+        )
+    return f"Scrolled {direction} in {label} in the background using ScrollPattern."
+
+
+def _background_keys(win: Any, app: str, args: dict[str, Any]) -> str:
+    if reason := _background_cancel():
+        return reason
+    combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+    if combo in {"pageup", "scrollup", "up"}:
+        return _background_scroll(win, "up")
+    if combo in {"pagedown", "scrolldown", "down"}:
+        return _background_scroll(win, "down")
+    return (
+        "Background Mode can't send keyboard keys without taking focus. "
+        + _BACKGROUND_PATTERN_HINTS
+    )
+
+
 # -- tools -------------------------------------------------------------------------
 
 
@@ -1647,28 +2330,17 @@ def _background_check(app: str) -> str:
     key = app.strip().casefold()
     if not key or key in {"this", "active", "current"}:
         return "Name a running app for the background check."
-
-    def candidates() -> list[int]:
-        handles = _windows({_APPS.get(key, key)})
-        if key == "calculator":
-            # UWP Calculator can be hosted by a shared Windows frame process.
-            for hwnd in _windows({"applicationframehost"}):
-                frame = auto.ControlFromHandle(hwnd)
-                if frame and frame.Name.strip().casefold() == key:
-                    handles.append(hwnd)
-        return handles
-
-    handles = candidates()
+    handles = _background_candidates(app)
     if len(handles) != 1:
         return (
             "I need one visible window for that app. "
             "Do you want to bring it forward? Say switch to followed by its name."
         )
     win = auto.ControlFromHandle(handles[0])
-    if not win or win.NativeWindowHandle != handles[0]:
+    if not win or int(win.NativeWindowHandle) != handles[0]:
         return "The background window disappeared, so I stopped."
     controls = _snapshot(win, fresh=True)
-    if handles != candidates():
+    if handles != _background_candidates(app):
         return "The background window changed, so I stopped."
     if not controls:
         return "No accessible controls found. May I switch to that app?"
@@ -1683,6 +2355,19 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         app = str(args.get("app", "") or "")
         if name == "desktop_elements" and args.get("background_check") is True:
             return _background_check(app)
+        if args.get("background"):
+            win, why = _background_window(app)
+            if win is None:
+                return why
+            if name == "desktop_elements":
+                return _background_elements(win, app, args)
+            if name == "desktop_click":
+                return _background_click(win, app, args)
+            if name == "desktop_type":
+                return _background_type(win, app, args)
+            if name == "desktop_keys":
+                return _background_keys(win, app, args)
+            return f"Background Mode doesn't support the {name.replace('_', ' ')} tool."
         if problem := _target_problem(app):
             return problem
         if name == "desktop_keys":
@@ -1910,6 +2595,15 @@ def execute(action: str, args: dict[str, Any]) -> str:
 
     with auto.UIAutomationInitializerInThread():
         app = str(args.get("app", "") or "")
+        if args.get("background"):
+            win, why = _background_window(app)
+            if win is None:
+                return why
+            if action == "click":
+                return _background_click(win, app, args, confirmed=True)
+            if action == "keys":
+                return _background_keys(win, app, args)
+            return f"Background Mode doesn't support {action}."
         if problem := _target_problem(app):
             return problem
         win = _window(app)

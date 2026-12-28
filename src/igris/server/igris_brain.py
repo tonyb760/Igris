@@ -1819,7 +1819,9 @@ def _instant(conv: str, said: str) -> str | None:
 
         # Talon's deterministic executor owns these commands while Talon is on
         # (cursor feedback, active-window checks and permission-draft wording).
-        if pilot_mode.active() and pilot_mode._fast_command(text):
+        if pilot_mode.active() and (
+            pilot_mode._fast_command(text) or pilot_mode._is_background_text(text)
+        ):
             return None
     except Exception:  # noqa: BLE001 - instant commands still work without Talon
         pass
@@ -3166,6 +3168,14 @@ def igris_events(
         "pilot_step": pilot_mode.STATE["step"],
         "pilot_since": pilot_mode.STATE["since"],
         "pilot_took": pilot_mode.STATE["took"],
+        "pilot_mode": (
+            "background"
+            if (pilot_mode.STATE.get("background") or {}).get("token")
+            else "visible"
+        ),
+        "pilot_background": (
+            pilot_mode.STATE.get("background") or {}
+        ).get("app", ""),
         "owner_lock": owner_lock.locked(),
         "voice_pref": _voice_preference_for_events(),
     }
