@@ -802,3 +802,21 @@ def test_repeated_claim_is_not_evidence(monkeypatch):
 def test_distinct_duplicate_labels_keep_ids():
     shown = p._plain('{"elements":["#1 Button Save","#2 Button Save"]}')
     assert "#1 Save" in shown and "#2 Save" in shown
+
+
+def test_switch_uses_only_existing_window(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, [], {"open_app": "Focused Excel."})
+    list(p.run("qa", "switch to Excel", run_tool))
+    assert calls == [("open_app", {"name": "Excel", "focus_only": True})]
+
+
+def test_missing_switch_never_launches(monkeypatch):
+    from igris.server import pc_control
+
+    monkeypatch.setattr(pc_control, "_running", lambda _: None)
+    monkeypatch.setattr(
+        pc_control.os, "startfile", lambda _: pytest.fail("launch"), raising=False
+    )
+    assert "running window" in pc_control.run(
+        "open_app", {"name": "Excel", "focus_only": True}, "switch to Excel"
+    )

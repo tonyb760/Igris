@@ -636,6 +636,29 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
 
     try:
         settle_next = False
+        if switch := re.fullmatch(
+            r"(?:please )?(?:switch to|focus|bring forward) ([\w +.-]{1,64})[.!]?",
+            said.strip(),
+            re.I,
+        ):
+            target = switch[1].rstrip(".").strip()
+            if not re.search(r"\b(and|then|or|except|after|before)\b", target, re.I):
+                _status("switching windows")
+                STATE["step"] = 1
+                _cursor(state="flying", verb="open", label=target[:40], step=1)
+                result = run_tool(
+                    conv, "open_app", {"name": target, "focus_only": True}, said
+                )
+                if result.startswith("Prepared but NOT done"):
+                    yield from spoken(
+                        igris_brain._announce(igris_brain._DRAFTS[conv]),
+                        "waiting for your yes",
+                    )
+                elif stop.why or not result.startswith("Focused "):
+                    yield from spoken(stop.why or result, "stopped")
+                else:
+                    yield from spoken(result, "done")
+                return
         if first := _OPEN_FIRST.match(said.strip()):  # no model for the open itself
             _status(f'open "{first[1]}"')
             STATE["step"] = 1

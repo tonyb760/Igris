@@ -788,9 +788,9 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
     # desktop_elements has just refreshed this window's cached UIA tree. Read
     # its visible labels from that same pass instead of a second COM tree walk.
     hit = _CACHE.get(win.NativeWindowHandle)
-    if hit and time.monotonic() - hit[0] < 2 and hit[2]:
+    if hit and time.monotonic() - hit[0] < 2 and (hit[2] or hit[3] is not None):
         return hit[2][:limit]
-    # Some UIA providers omit text in the cached tree; keep the existing fallback.
+    # Only retry incomplete observations. A complete empty tree is valid.
     out: list[str] = []
     for n, (c, _depth) in enumerate(auto.WalkControl(win, maxDepth=15)):
         if n > 400 or len(out) >= limit:

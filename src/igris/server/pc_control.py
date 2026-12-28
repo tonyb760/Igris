@@ -438,6 +438,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if not _app_name(key) or any(c in target for c in r'\/:|"<>*?'):
             return "I couldn't identify an application. Use its display name."
         key = key.removesuffix(".exe")
+        if args.get("focus_only"):
+            if reason := input_cancel_reason():
+                return reason
+            hwnd = _running(key)
+            if not hwnd:
+                return f"I couldn't find a running window for {target}."
+            from igris.server.desktop_control import focus
+
+            if not focus(hwnd):
+                return input_cancel_reason() or f"Windows wouldn't let me focus {target}."
+            return f"Focused {target}."
         # Already open? Bring it forward rather than start one more copy each time.
         if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
             hwnd := _running(key)
