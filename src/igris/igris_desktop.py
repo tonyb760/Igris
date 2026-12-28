@@ -988,6 +988,33 @@ def _voice_frames(frames: list[np.ndarray], noise: float) -> int:
     )
 
 
+# An early boundary may only launch these apps. Longer requests use normal endpointing.
+_EARLY_OPEN = re.compile(
+    r"(?:please )?(?:open|launch|start) (?:notepad|calculator|snipping tool|excel|chrome)[.!]?",
+    re.I,
+)
+
+
+def _decode_command(stt, audio: np.ndarray, lang_code: str) -> str:  # noqa: ANN001
+    segs, _ = stt.transcribe(
+        audio,
+        language=lang_code,
+        beam_size=5,
+        vad_filter=True,
+        initial_prompt=_STT_HINTS if lang_code == "en" else None,
+        hotwords=os.environ.get("IGRIS_STT_HOTWORDS", "").strip() or None,
+    )
+    return (
+        wake_word.prefix_regex()
+        .sub("", " ".join(seg.text for seg in segs).strip())
+        .strip()
+    )
+
+
+def _early_command(text: str) -> bool:
+    return bool(_EARLY_OPEN.fullmatch(text) or _STOP.fullmatch(text))
+
+
 class Ears:
     def __init__(self, app: IgrisApp):
         self.app = app
@@ -1222,6 +1249,13 @@ class Ears:
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
+        preview = None
+        early = (
+            lang_code == "en"
+            and bool(self.app.pilot)
+            and os.environ.get("IGRIS_TALON_EARLY_OPEN") == "1"
+            and s["pause_s"] > 1.0
+        )
         while time.time() - start < 20:
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
@@ -1229,7 +1263,29 @@ class Ears:
                 noise * 2.5, 400
             ):
                 last_voice, voiced = time.time(), True
-            if voiced and time.time() - last_voice > s["pause_s"]:
+                # A correction invalidates the speculative transcript.
+                if preview is not None:
+                    preview.join()
+                    preview = None
+            silence = time.time() - last_voice
+            if early and voiced and silence >= 0.48 and preview is None:
+                from concurrent.futures import Future
+
+                partial = Future()
+                clip = np.concatenate(frames).astype(np.float32) / 32768.0
+
+                def decode(samples=clip, result=partial):
+                    try:
+                        result.set_result(_decode_command(stt, samples, lang_code))
+                    except Exception as exc:
+                        result.set_exception(exc)
+
+                preview = threading.Thread(target=decode, daemon=True)
+                preview.start()
+            if preview is not None and not preview.is_alive() and silence >= 1.0:
+                if partial.exception() is None and _early_command(partial.result()):
+                    break
+            if voiced and silence > s["pause_s"]:
                 break
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
@@ -1239,19 +1295,13 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
-        # beam 5 + the words Igris hears most: as fast as greedy here, fewer mishearings
-        # ("bug boundary"). For more accuracy set IGRIS_DESKTOP_STT=small (about 4x slower on CPU).
-        segs, _ = stt.transcribe(
-            audio,
-            language=lang_code,
-            beam_size=5,
-            vad_filter=True,
-            initial_prompt=_STT_HINTS if lang_code == "en" else None,
-            hotwords=os.environ.get("IGRIS_STT_HOTWORDS", "").strip() or None,
-        )
-        text = " ".join(seg.text for seg in segs).strip()
-        text = wake_word.prefix_regex().sub("", text).strip()
-        log.info("Heard: %s", text[:200])
+        if preview is not None:
+            preview.join()
+        if preview is not None and partial.exception() is None and _early_command(partial.result()):
+            text = partial.result()
+        else:
+            text = _decode_command(stt, audio, lang_code)
+        log.info("Speech command decoded")
         if not text or _HALLUCINATION.match(text):
             if from_wake:
                 self.app.mouth.say(self._yes_phrase())
@@ -1275,8 +1325,13 @@ class Ears:
             )
             return
         if _STOP.match(text):
+            if self.app.pilot:
+                self.app._set_pilot(False)
             self.app.mouth.stop()
             self.app.conversing = False
+            return
+        if early and (not self.app.pilot or not s["listening"] or self.app.hud_listening):
+            self.app.set_state("idle")
             return
         self.app.conversing = True
         threading.Thread(
