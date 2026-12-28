@@ -820,3 +820,15 @@ def test_missing_switch_never_launches(monkeypatch):
     assert "running window" in pc_control.run(
         "open_app", {"name": "Excel", "focus_only": True}, "switch to Excel"
     )
+
+
+def test_opt_in_background_only_reads(monkeypatch):
+    calls, tool = _setup(monkeypatch, [])
+    list(p.run("qa", "background: check Calculator", tool))
+    assert calls == [
+        ("desktop_elements", {"app": "Calculator", "background_check": True})
+    ]
+    calls.clear()
+    result = list(p.run("qa", "background: check Calculator and type demo", tool))
+    assert "foreground" in result[0]
+    assert not calls

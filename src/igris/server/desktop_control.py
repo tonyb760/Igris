@@ -522,6 +522,8 @@ _APPS = {
     "vscode": "code",
     "calculator": "calculatorapp",
     "notepad": "notepad",
+    "excel": "excel",
+    "snipping tool": "snippingtool",
     "terminal": "windowsterminal",
 }
 
@@ -1122,11 +1124,38 @@ def _target_at(target: _El) -> bool:
 # -- tools -------------------------------------------------------------------------
 
 
+def _background_check(app: str) -> str:
+    """Local read-only UIA inspection. Never focus, launch, invoke or fall through."""
+    import uiautomation as auto
+
+    key = app.strip().casefold()
+    if not key or key in {"this", "active", "current"}:
+        return "Name a running app for the background check."
+    handles = _windows({_APPS.get(key, key)})
+    if len(handles) != 1:
+        return (
+            "I need one visible window for that app. "
+            "Do you want to bring it forward? Say switch to followed by its name."
+        )
+    win = auto.ControlFromHandle(handles[0])
+    if not win or win.NativeWindowHandle != handles[0]:
+        return "The background window disappeared, so I stopped."
+    controls = _snapshot(win, fresh=True)
+    if handles != _windows({_APPS.get(key, key)}):
+        return "The background window changed, so I stopped."
+    if not controls:
+        return "No accessible controls found. May I switch to that app?"
+    buttons = sum(el.type == "Button" for el in controls)
+    return f"{app} is open. I found {len(controls)} controls including {buttons} buttons."
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
         app = str(args.get("app", "") or "")
+        if name == "desktop_elements" and args.get("background_check") is True:
+            return _background_check(app)
         if name == "desktop_keys":
             combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
             if combo in _RISKY_KEYS:

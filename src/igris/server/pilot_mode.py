@@ -589,9 +589,10 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
     input_token = _INPUT_STOP.set(stop)
     started = time.time()
     STATE.update(step=0, since=started, took=0.0)
-    desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
+    background = bool(re.match(r"^background(?:\s|:|$)", said.strip(), re.I))
+    desktop_control.GLIDE = not background
     try:  # never leak _RUN if cursor setup fails
-        if hasattr(desktop_control, "CURSOR"):  # cursor starts at the pointer
+        if not background and hasattr(desktop_control, "CURSOR"):
             from igris import pilot_cursor
 
             x, y = _cursor_pos()
@@ -636,6 +637,34 @@ def _drive(conv, said, run_tool):  # noqa: ANN001, PLR0912, PLR0915
 
     try:
         settle_next = False
+        if background:
+            read = re.fullmatch(
+                r"background:?\s+check\s+([\w +.-]{1,64})[.!]?", said.strip(), re.I
+            )
+            if not read or re.search(r"\b(and|then|or)\b", read[1], re.I):
+                yield from spoken(
+                    "Background mode supports check only. May I use foreground mode? "
+                    "Repeat your command without the background prefix to allow it.",
+                    "stopped",
+                )
+                return
+            if stop.why:
+                yield from spoken(stop.why, "stopped")
+                return
+            result = run_tool(
+                conv,
+                "desktop_elements",
+                {"app": read[1].rstrip(".").strip(), "background_check": True},
+                said,
+            )
+            if result.startswith("Prepared but NOT done"):
+                yield from spoken(
+                    igris_brain._announce(igris_brain._DRAFTS[conv]),
+                    "waiting for your yes",
+                )
+            else:
+                yield finish(stop.why or result, "stopped" if stop.why else "done")
+            return
         if switch := re.fullmatch(
             r"(?:please )?(?:switch to|focus|bring forward) ([\w +.-]{1,64})[.!]?",
             said.strip(),
