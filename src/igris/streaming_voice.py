@@ -929,8 +929,13 @@ class VoiceCommandQueue:
                 job.entered.set()
                 if not job.cancelled:
                     self._executor(job)
-            except Exception:  # noqa: BLE001 - worker must survive and release active
-                log.warning("Voice command job failed: %r", job.text, exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - worker must survive and release active
+                log.warning(
+                    "Voice command job failed: id=%s kind=%s error=%s",
+                    job.command_id,
+                    job.kind or "-",
+                    type(exc).__name__,
+                )
             finally:
                 job.finished.set()
                 with self._cond:

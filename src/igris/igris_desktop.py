@@ -945,7 +945,7 @@ class Brain:
                             self._active_response = None
         except Exception as exc:
             if gen == self.mouth.gen:
-                log.warning("Brain request failed: %s", exc)
+                log.warning("Brain request failed (%s)", type(exc).__name__)
                 full = full or "Sorry, I can't reach my brain right now."
                 pending = pending or full
         if gen == self.mouth.gen:
@@ -995,7 +995,7 @@ class Brain:
             if r.status_code >= 400:
                 log.warning("Voice history save failed: HTTP %s", r.status_code)
         except Exception as exc:
-            log.warning("Voice history save failed: %s", exc)
+            log.warning("Voice history save failed (%s)", type(exc).__name__)
 
 
 # -- ears ------------------------------------------------------------------------------------
@@ -1146,8 +1146,8 @@ class Ears:
         if callable(callback):
             try:
                 callback(action)
-            except Exception:
-                log.debug("Voice event callback failed", exc_info=True)
+            except Exception as exc:
+                log.debug("Voice event callback failed (%s)", type(exc).__name__)
 
     def _sync_voice_echo(self) -> None:
         mouth = getattr(self.app, "mouth", None)
@@ -1168,11 +1168,11 @@ class Ears:
             if action.type in ("partial", "plan", "suppress", "hold", "confirm"):
                 self._emit_voice_event(action)
                 log.info(
-                    "Voice %s: intent=%s text=%r reason=%s",
+                    "Voice %s: intent=%s reason=%s revision=%s",
                     action.type,
                     action.intent or "-",
-                    action.text[:80],
                     action.reason or "-",
+                    action.revision,
                 )
 
     def _handle_voice_actions(
@@ -1184,18 +1184,21 @@ class Ears:
             self._emit_voice_event(action)
             if action.type in ("partial", "final", "plan"):
                 log.info(
-                    "Voice %s: intent=%s text=%r",
+                    "Voice %s: intent=%s revision=%s",
                     action.type,
                     action.intent or "-",
-                    action.text[:80],
+                    action.revision,
                 )
                 continue
             if action.type == "suppress":
-                log.info("Voice %s suppressed: %r", action.reason, action.text[:80])
+                log.info("Voice suppressed: reason=%s", action.reason or "-")
                 continue
             if action.type in ("hold", "confirm"):
                 log.info(
-                    "Voice %s (%s): %r", action.type, action.reason, action.text[:80]
+                    "Voice %s: reason=%s intent=%s",
+                    action.type,
+                    action.reason or "-",
+                    action.intent or "-",
                 )
                 continue
             if action.type == "cancel":
@@ -1264,9 +1267,9 @@ class Ears:
         except Exception:  # noqa: BLE001 - a failed check must not wake Igris
             return False
         if rx.search(confirm):
-            log.info("Wake confirmed: %r", confirm[:80])
+            log.info("Wake confirmed (chars=%d)", len(confirm))
             return True
-        log.info("Wake ignored (not confirmed): %r", heard[:80])
+        log.info("Wake ignored (not confirmed; chars=%d)", len(heard))
         return False
 
     @staticmethod
@@ -1279,7 +1282,7 @@ class Ears:
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
-        log.info("Burst: %r", heard.strip()[:80])
+        log.info("Burst heard (chars=%d)", len(heard.strip()))
         return heard
 
     def run(self) -> None:

@@ -118,6 +118,10 @@ TOOLS = [
                         "type": "boolean",
                         "description": "Set the value with ValuePattern in the bound background window instead of typing with the keyboard.",
                     },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "Explicit replacement intent for background text entry. Required before replacing a non-empty field and still requires confirmation.",
+                    },
                 },
                 "required": ["text"],
             },
@@ -1731,6 +1735,29 @@ def _foreground_window() -> int:
         return 0
 
 
+# Background mutations are allowlisted by qualified app + operation. Unknown
+# providers must not be called even once: a pattern may steal focus before any
+# post-action check can observe it.
+_BACKGROUND_MUTATION_RULES: dict[str, frozenset[str]] = {
+    "notepad": frozenset({"type", "scroll"}),
+    "calculator": frozenset({"click"}),
+}
+_BACKGROUND_TEXT_LIMIT = 2000
+
+
+def _background_qualified_app(win: Any) -> str:
+    exe = _background_exe(win)
+    if exe == "notepad.exe":
+        return "notepad"
+    if exe in {"calculatorapp.exe", "calculator.exe"}:
+        return "calculator"
+    if exe == "applicationframehost.exe":
+        title = str(getattr(win, "Name", "") or "").strip().casefold()
+        if title == "calculator":
+            return "calculator"
+    return ""
+
+
 def _background_focus_guard(win: Any, before: int | None = None) -> str:
     """Preflight known focus-stealing providers and verify focus didn't change."""
     if before is None:
@@ -1742,14 +1769,55 @@ def _background_focus_guard(win: Any, before: int | None = None) -> str:
                 + _BACKGROUND_PATTERN_HINTS
             )
         return ""
+    if not before:
+        return (
+            "Background Mode stopped: I couldn't verify which window had foreground "
+            "focus before the background action, so I won't run it. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
     after = _foreground_window()
-    if before and after != before:
+    if not after:
+        return (
+            "Background Mode stopped: I couldn't verify the foreground window after "
+            "the background action, so I won't continue. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    if after != before:
         return (
             f"Background Mode stopped: {getattr(win, 'Name', 'the app')} took "
             "foreground focus while the UI Automation pattern ran, so I won't "
             "continue as a background action. " + _BACKGROUND_PATTERN_HINTS
         )
     return ""
+
+
+def _background_mutation_guard(win: Any, operation: str) -> tuple[int, str]:
+    """Allow only qualified background mutations and require foreground identity."""
+    if refusal := _background_focus_guard(win):
+        return 0, refusal
+    app = _background_qualified_app(win)
+    allowed = _BACKGROUND_MUTATION_RULES.get(app, frozenset())
+    if operation not in allowed:
+        exe = _background_exe(win) or "this app"
+        if app:
+            return 0, (
+                f"Background Mode doesn't support background {operation} in {app}; "
+                "only qualified background actions are allowed. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return 0, (
+            f"Background Mode doesn't support background {operation} in {exe}; "
+            "this app isn't qualified for background changes without foreground "
+            "focus. " + _BACKGROUND_PATTERN_HINTS
+        )
+    before = _foreground_window()
+    if not before:
+        return 0, (
+            "Background Mode stopped: I couldn't verify the foreground window "
+            "before the background action, so I won't change anything. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    return before, ""
 
 
 def _background_cancel() -> str:
@@ -2040,7 +2108,8 @@ def _background_click(
     control, why = _background_control(control, target)
     if control is None:
         return why
-    if refusal := _background_focus_guard(win):
+    _fg_before, refusal = _background_mutation_guard(win, "click")
+    if refusal:
         return refusal
     if not confirmed and target.type not in _TEXT_BOXES and _RISKY.search(
         target.name or str(args.get("name") or "")
@@ -2073,7 +2142,9 @@ def _background_click(
         pattern = _live_pattern(control, name)
         if pattern is None:
             continue
-        fg_before = _foreground_window()
+        fg_before, refusal = _background_mutation_guard(win, "click")
+        if refusal:
+            return refusal
         try:
             if name == "invoke":
                 if not callable(getattr(pattern, "Invoke", None)):
@@ -2139,10 +2210,19 @@ def _looks_like_main_text_field(target: _El, win: Any) -> bool:
         return False
 
 
-def _background_type(win: Any, app: str, args: dict[str, Any]) -> str:
+def _background_type(
+    win: Any, app: str, args: dict[str, Any], confirmed: bool = False
+) -> Any:
     if reason := _background_cancel():
         return reason
-    text = str(args.get("text", ""))[:2000]
+    raw_text = args.get("text", "")
+    text = "" if raw_text is None else str(raw_text)
+    if len(text) > _BACKGROUND_TEXT_LIMIT:
+        return (
+            f"That text is {len(text)} characters; background text entry is limited "
+            f"to {_BACKGROUND_TEXT_LIMIT} characters and I won't truncate it. Split "
+            "the text or use visible Talon mode. " + _BACKGROUND_PATTERN_HINTS
+        )
     field = str(args.get("field") or args.get("name") or "").strip()
     if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
         return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
@@ -2197,7 +2277,8 @@ def _background_type(win: Any, app: str, args: dict[str, Any]) -> str:
     control, why = _background_control(control, target)
     if control is None:
         return why
-    if refusal := _background_focus_guard(win):
+    _fg_before, refusal = _background_mutation_guard(win, "type")
+    if refusal:
         return refusal
     pattern = _live_pattern(control, "value")
     if pattern is None:
@@ -2211,9 +2292,59 @@ def _background_type(win: Any, app: str, args: dict[str, Any]) -> str:
                 f"“{target.name or field}” is read-only, so I can't change it in the "
                 "background. " + _BACKGROUND_PATTERN_HINTS
             )
-    except Exception:  # noqa: BLE001 - proceed to SetValue which will fail closed
+    except Exception:  # noqa: BLE001 - SetValue will fail closed if unsupported
         pass
+    label = target.name or field or win.Name
+    try:
+        existing = getattr(pattern, "Value", None)
+    except Exception:  # noqa: BLE001 - cannot establish existing content safely
+        existing = None
+    if not isinstance(existing, str):
+        return (
+            f"I couldn't read the existing content of {label} safely, so I won't "
+            "change it in the background. " + _BACKGROUND_PATTERN_HINTS
+        )
+    replace = args.get("replace") is True
+    if _norm_text(existing) != "":
+        if not replace:
+            return (
+                f"“{label}” already contains text in {win.Name}. I won't overwrite "
+                "existing content without explicit replacement intent; ask me to "
+                "replace it, or use visible Talon mode. " + _BACKGROUND_PATTERN_HINTS
+            )
+        if not confirmed:
+            payload: dict[str, Any] = {
+                "background": True,
+                "app": app,
+                "text": text,
+                "replace": True,
+            }
+            if args.get("id") is not None:
+                payload["id"] = args["id"]
+            if args.get("element_id"):
+                payload["element_id"] = str(args["element_id"])
+            if field:
+                payload["field"] = field
+            elif target.eid:
+                payload["element_id"] = target.eid
+            elif target.name:
+                payload["field"] = target.name
+            return {
+                "confirm": (
+                    f"“{label}” already contains text in {win.Name}. Say yes to "
+                    "replace its contents in the background, or cancel; otherwise "
+                    "use visible Talon mode."
+                ),
+                "action": "type",
+                "args": payload,
+            }
     fg_before = _foreground_window()
+    if not fg_before:
+        return (
+            "Background Mode stopped: I couldn't verify the foreground window "
+            "before the background action, so I won't change anything. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
     try:
         result = pattern.SetValue(text)
     except Exception:  # noqa: BLE001
@@ -2225,31 +2356,30 @@ def _background_type(win: Any, app: str, args: dict[str, Any]) -> str:
     if reason := _background_cancel():
         return reason
     _invalidate(win)
-    label = target.name or field or win.Name
-    value: Any = None
     try:
         fresh_control = _find_live_control(win, target) or control
         fresh_pattern = _live_pattern(fresh_control, "value") or pattern
         value = getattr(fresh_pattern, "Value", None)
     except Exception:  # noqa: BLE001
         value = None
-    if value is not None:
-        if _norm_text(value) == _norm_text(text):
-            return f"Typed into {label} in the background and verified the resulting text."
+    if not isinstance(value, str):
         return (
-            f"Windows accepted the background input into {label}, but the resulting "
-            "text did not match. Please check the field."
+            f"Windows accepted background input into {label}, but I couldn't verify "
+            "the resulting text, so please check the field."
         )
+    if _norm_text(value) == _norm_text(text):
+        return f"Typed into {label} in the background and verified the resulting text."
     return (
-        f"Typed into {label} in the background. Windows accepted the input; the "
-        "pattern does not report a value to verify."
+        f"Windows accepted the background input into {label}, but the resulting "
+        "text did not match. Please check the field."
     )
 
 
 def _background_scroll(win: Any, direction: str) -> str:
     if reason := _background_cancel():
         return reason
-    if refusal := _background_focus_guard(win):
+    _fg_before, refusal = _background_mutation_guard(win, "scroll")
+    if refusal:
         return refusal
     best_pat = None
     best_area = -1
@@ -2281,7 +2411,9 @@ def _background_scroll(win: Any, direction: str) -> str:
     except Exception:  # noqa: BLE001
         before = None
     amount = 0 if direction == "up" else 3  # LargeDecrement / LargeIncrement
-    fg_before = _foreground_window()
+    fg_before, refusal = _background_mutation_guard(win, "scroll")
+    if refusal:
+        return refusal
     try:
         result = best_pat.Scroll(2, amount)  # NoAmount horizontally
     except Exception:  # noqa: BLE001
@@ -2483,10 +2615,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return _point(win, app, args)
 
         if name == "desktop_type":
-            text, field = (
-                str(args.get("text", ""))[:2000],
-                str(args.get("field", "") or "").strip(),
-            )
+            raw_text = args.get("text", "")
+            text = "" if raw_text is None else str(raw_text)
+            if len(text) > _BACKGROUND_TEXT_LIMIT:
+                return (
+                    f"That text is {len(text)} characters; desktop text entry is "
+                    f"limited to {_BACKGROUND_TEXT_LIMIT} characters and I won't "
+                    "truncate it. Split the text or use another method."
+                )
+            field = str(args.get("field", "") or "").strip()
             if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
                 return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
@@ -2601,6 +2738,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 return why
             if action == "click":
                 return _background_click(win, app, args, confirmed=True)
+            if action == "type":
+                return _background_type(win, app, args, confirmed=True)
             if action == "keys":
                 return _background_keys(win, app, args)
             return f"Background Mode doesn't support {action}."

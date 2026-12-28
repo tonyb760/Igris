@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -532,3 +533,101 @@ def test_pilot_loop_triggers_stop_without_wake(monkeypatch):
     ears._loop(Stream(loud), object(), stt, "en", "base.en")
     assert heard_calls == [False]
     assert app.mouth.stop.called
+
+
+
+def test_voice_diagnostics_omit_transcript_content(caplog):
+    from igris import igris_desktop as desktop
+    from igris.streaming_voice import VoiceAction
+
+    secret = "my super secret voice phrase hunter2"
+    ears = object.__new__(desktop.Ears)
+    events = []
+    ears.on_voice_event = events.append
+    actions = [
+        VoiceAction(
+            "partial",
+            text=secret,
+            intent="low_risk",
+            reason="partial",
+            revision=2,
+        ),
+        VoiceAction("plan", text=secret, intent="instruction", reason="speculative"),
+    ]
+    with caplog.at_level(logging.INFO, logger="igris.desktop"):
+        ears._observe_voice_actions(actions)
+        ears._handle_voice_actions(
+            [
+                VoiceAction("final", text=secret, intent="instruction", revision=2),
+                VoiceAction("suppress", text=secret, reason="assistant echo"),
+                VoiceAction("hold", text=secret, reason="duplicate", intent="low_risk"),
+                VoiceAction("confirm", text=secret, reason="final matches"),
+            ],
+            None,
+        )
+    assert events  # opt-in event API still receives the structured action
+    assert secret not in caplog.text and "hunter2" not in caplog.text
+    assert "Voice partial: intent=low_risk" in caplog.text
+    assert "reason=assistant echo" in caplog.text
+    assert "revision=2" in caplog.text
+
+    def broken_callback(_action):
+        raise ValueError(secret)
+
+    ears.on_voice_event = broken_callback
+    with caplog.at_level(logging.DEBUG, logger="igris.desktop"):
+        ears._emit_voice_event(actions[0])
+    assert secret not in caplog.text
+    assert "ValueError" in caplog.text
+
+
+def test_voice_queue_failure_log_omits_transcript_text(caplog):
+    from igris.streaming_voice import VoiceCommandQueue
+
+    secret = "send the password hunter2 to the secret address"
+    failed = threading.Event()
+
+    def executor(job):
+        try:
+            raise RuntimeError(secret)
+        finally:
+            failed.set()
+
+    queue = VoiceCommandQueue(executor)
+    try:
+        with caplog.at_level(logging.WARNING, logger="igris.streaming_voice"):
+            job = queue.submit(secret, command_id="cmd-secret-1", kind="sensitive")
+            assert failed.wait(1)
+            assert job.finished.wait(1)
+    finally:
+        queue.close()
+    assert secret not in caplog.text and "hunter2" not in caplog.text
+    assert "cmd-secret-1" in caplog.text
+    assert "kind=sensitive" in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_wake_and_burst_diagnostics_omit_transcript_content(caplog):
+    from igris import igris_desktop as desktop
+
+    secret = "open the confidential vault with code 998877"
+    wake_cfg = {"phrase": "Igris", "aliases": ["igris"]}
+
+    class Segment:
+        def __init__(self, text):
+            self.text = text
+
+    class Stt:
+        def transcribe(self, *args, **kwargs):
+            return [Segment("Igris " + secret)], None
+
+    with caplog.at_level(logging.INFO, logger="igris.desktop"):
+        assert desktop.Ears.confirm_wake(
+            Stt(), np.zeros(desktop.SR, dtype=np.float32), wake_cfg, "Igris " + secret
+        )
+        assert desktop.Ears.burst_text(
+            Stt(), np.zeros(desktop.SR, dtype=np.float32), "Igris"
+        ).strip()
+    assert secret not in caplog.text and "998877" not in caplog.text
+    assert "Wake confirmed (chars=" in caplog.text
+    assert "Burst heard (chars=" in caplog.text

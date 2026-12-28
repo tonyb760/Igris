@@ -72,6 +72,35 @@ class _Value(_Pattern):
         return self.result
 
 
+class _UnreadableValue(_Pattern):
+    @property
+    def Value(self):
+        raise RuntimeError("value unavailable")
+
+    @Value.setter
+    def Value(self, _value):
+        pass
+
+
+class _BlindValue(_Value):
+    """Reads empty initially, but cannot verify the resulting value."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._reads = 0
+
+    @property
+    def Value(self):
+        self._reads += 1
+        if self._reads == 1:
+            return ""
+        raise RuntimeError("post-write value unavailable")
+
+    @Value.setter
+    def Value(self, value):
+        self._stored = value
+
+
 class _Ctrl:
     def __init__(
         self,
@@ -106,12 +135,17 @@ def _no_physical_input(monkeypatch):
     monkeypatch.setattr(p, "input_cancel_reason", lambda *a, **k: "")
 
 
-def _windows_setup(monkeypatch, target, control):
-    win = NS(NativeWindowHandle=7, Name="Untitled - Notepad")
+def _windows_setup(monkeypatch, target, control, exe="notepad.exe"):
+    win = NS(
+        NativeWindowHandle=7,
+        Name="Calculator" if exe.startswith("calculator") else "Untitled - Notepad",
+    )
     monkeypatch.setattr(d, "_background_window", lambda app: (win, ""))
     monkeypatch.setattr(d, "_find_live_control", lambda w, t: control)
     monkeypatch.setattr(d, "_find_checked", lambda w, name: (target, ""))
     monkeypatch.setattr(d, "_invalidate", lambda w: None)
+    monkeypatch.setattr(d, "_background_exe", lambda w: exe)
+    monkeypatch.setattr(d, "_foreground_window", lambda: 111)
     return win
 
 
@@ -360,7 +394,7 @@ def test_background_click_uses_supported_patterns_only(
     _no_physical_input(monkeypatch)
     target = d._El(name, kind.removesuffix("Control"), 100, 100, False, patterns=())
     control = _Ctrl(name=name, kind=kind, patterns={pattern_id(pattern): pattern})
-    _windows_setup(monkeypatch, target, control)
+    _windows_setup(monkeypatch, target, control, exe="calculatorapp.exe")
     result = d.run(
         "desktop_click",
         {"app": "win-test", "background": True, "name": name},
@@ -385,7 +419,7 @@ def test_background_click_unsupported_and_modifiers_fail_gracefully(monkeypatch)
     _no_physical_input(monkeypatch)
     target = d._El("Canvas", "Button", 100, 100, False, patterns=())
     control = _Ctrl(name="Canvas", kind="ButtonControl", patterns={})
-    _windows_setup(monkeypatch, target, control)
+    _windows_setup(monkeypatch, target, control, exe="calculatorapp.exe")
     result = d.run(
         "desktop_click",
         {"app": "win-test", "background": True, "name": "Canvas"},
@@ -410,7 +444,7 @@ def test_background_risky_click_still_requires_confirmation_and_runs_only_on_yes
     )
     invoke = _Invoke()
     control = _Ctrl(name="Delete", kind="ButtonControl", patterns={10000: invoke})
-    win = _windows_setup(monkeypatch, target, control)
+    win = _windows_setup(monkeypatch, target, control, exe="calculatorapp.exe")
     payload = d.run(
         "desktop_click",
         {"app": "win-test", "background": True, "name": "Delete"},
@@ -434,8 +468,12 @@ def test_background_scroll_pattern_and_unsupported_keys(monkeypatch):
         patterns={10004: scroll},
     )
     monkeypatch.setattr(
-        d, "_background_window", lambda app: (NS(NativeWindowHandle=7, Name="Page"), "")
+        d,
+        "_background_window",
+        lambda app: (NS(NativeWindowHandle=7, Name="Untitled - Notepad"), ""),
     )
+    monkeypatch.setattr(d, "_background_exe", lambda w: "notepad.exe")
+    monkeypatch.setattr(d, "_foreground_window", lambda: 111)
     monkeypatch.setattr(d, "_live_controls", lambda win: iter([control]))
     down = d.run(
         "desktop_keys", {"app": "win-test", "background": True, "keys": "pagedown"}, ""
@@ -870,8 +908,8 @@ def test_background_runtime_focus_guard_stops_and_reports_unexpected_provider_fo
     target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
     vp = _Value()
     _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
-    monkeypatch.setattr(d, "_background_exe", lambda w: "someapp.exe")
-    values = iter([111, 222])
+    monkeypatch.setattr(d, "_background_exe", lambda w: "notepad.exe")
+    values = iter([111, 111, 222])
     monkeypatch.setattr(d, "_foreground_window", lambda: next(values))
     result = d.run(
         "desktop_type",
@@ -887,3 +925,332 @@ def test_background_runtime_focus_guard_stops_and_reports_unexpected_provider_fo
     assert "Verified" not in result and "verified" not in result
     assert vp.calls == [("set_value", "Hello")]
     assert p._failure_kind(result) == "unsupported"
+
+
+def test_background_type_refuses_populated_field_without_replacement_intent(
+    monkeypatch,
+):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="existing document text")
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "new",
+        },
+        "",
+    )
+    assert "already contains text" in result
+    assert "replace" in result.lower() and "switch to visible" in result
+    assert vp.calls == []
+    assert vp.Value == "existing document text"
+
+    # Even a direct execute without the explicit replace flag cannot overwrite.
+    direct = d.execute(
+        "type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "new",
+        },
+    )
+    assert "already contains text" in direct
+    assert vp.calls == []
+
+
+def test_background_replacement_confirms_and_preserves_unicode_multiline(
+    monkeypatch,
+):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="previous text")
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    text = "héllo\n第二行\n🙂 line three"
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": text,
+            "replace": True,
+        },
+        "",
+    )
+    assert isinstance(result, dict) and "confirm" in result
+    assert "replace" in result["confirm"].lower()
+    assert result["action"] == "type"
+    assert result["args"]["replace"] is True
+    assert result["args"]["text"] == text
+    assert vp.calls == []
+    assert vp.Value == "previous text"
+
+    confirmed = d.execute("type", result["args"])
+    assert "verified" in confirmed.lower()
+    assert vp.calls == [("set_value", text)]
+    assert vp.Value == text
+
+
+def test_background_type_unreadable_existing_content_is_refused(monkeypatch):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _UnreadableValue()
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "new",
+            "replace": True,
+        },
+        "",
+    )
+    assert "couldn't read the existing content" in result
+    assert "switch to visible" in result
+    assert vp.calls == []
+
+
+def test_background_type_oversized_input_is_refused_without_truncation(monkeypatch):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="")
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    text = "x" * 2001
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": text,
+        },
+        "",
+    )
+    assert "too long" in result or "won't truncate" in result
+    assert "2000" in result
+    assert vp.calls == []
+
+    # Oversized pre-existing content is treated as populated, never truncated.
+    big = _Value(value="y" * 5000)
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: big}))
+    blocked = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "small",
+        },
+        "",
+    )
+    assert "already contains text" in blocked
+    assert big.calls == []
+
+
+def test_background_type_empty_field_preserves_unicode_and_multiline(monkeypatch):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="")
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    text = "naïve café\n日本語\nemoji 🙂"
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": text,
+        },
+        "",
+    )
+    assert "verified" in result.lower()
+    assert vp.calls == [("set_value", text)]
+    assert vp.Value == text
+
+
+def test_background_type_requires_verifiable_result(monkeypatch):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _BlindValue()
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "new",
+        },
+        "",
+    )
+    assert "couldn't verify" in result
+    assert "verified the resulting" not in result.lower()
+    assert vp.calls == [("set_value", "new")]
+
+
+def test_background_mutations_are_limited_to_qualified_app_operation_pairs(
+    monkeypatch,
+):
+    _no_physical_input(monkeypatch)
+    # Notepad is qualified for text entry/scroll, not button clicks.
+    target = d._El("Save", "Button", 100, 100, False, patterns=("invoke",))
+    invoke = _Invoke()
+    _windows_setup(
+        monkeypatch,
+        target,
+        _Ctrl(name="Save", kind="ButtonControl", patterns={10000: invoke}),
+        exe="notepad.exe",
+    )
+    result = d.run(
+        "desktop_click",
+        {"app": "win-test", "background": True, "name": "Save"},
+        "",
+    )
+    assert "doesn't support background click" in result
+    assert "switch to visible" in result
+    assert invoke.calls == []
+
+    # Calculator is qualified for click, not text entry.
+    target2 = d._El("Display", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="")
+    _windows_setup(
+        monkeypatch,
+        target2,
+        _Ctrl(name="Display", patterns={10002: vp}),
+        exe="calculatorapp.exe",
+    )
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Display",
+            "text": "42",
+        },
+        "",
+    )
+    assert "doesn't support background type" in result
+    assert "switch to visible" in result
+    assert vp.calls == []
+
+    # Unknown providers are refused before any pattern call (even if they expose one).
+    target3 = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp3 = _Value(value="")
+    _windows_setup(
+        monkeypatch, target3, _Ctrl(patterns={10002: vp3}), exe="unknownapp.exe"
+    )
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "x",
+        },
+        "",
+    )
+    assert "isn't qualified" in result and "switch to visible" in result
+    assert vp3.calls == []
+
+    scroll = _Scroll()
+    control = _Ctrl(
+        name="Document",
+        kind="DocumentControl",
+        rect=(0, 0, 500, 500),
+        patterns={10004: scroll},
+    )
+    win = NS(NativeWindowHandle=7, Name="Some App")
+    monkeypatch.setattr(d, "_background_window", lambda app: (win, ""))
+    monkeypatch.setattr(d, "_background_exe", lambda w: "unknownapp.exe")
+    monkeypatch.setattr(d, "_foreground_window", lambda: 111)
+    monkeypatch.setattr(d, "_live_controls", lambda w: iter([control]))
+    result = d.run(
+        "desktop_keys",
+        {"app": "win-test", "background": True, "keys": "pagedown"},
+        "",
+    )
+    assert "doesn't support background scroll" in result
+    assert "switch to visible" in result
+    assert scroll.calls == []
+
+
+def test_background_mutation_refuses_when_foreground_identity_unavailable(monkeypatch):
+    _no_physical_input(monkeypatch)
+    target = d._El("Text Editor", "Edit", 100, 100, False, patterns=("value",))
+    vp = _Value(value="")
+    _windows_setup(monkeypatch, target, _Ctrl(patterns={10002: vp}))
+    monkeypatch.setattr(d, "_foreground_window", lambda: 0)
+    result = d.run(
+        "desktop_type",
+        {
+            "app": "win-test",
+            "background": True,
+            "field": "Text Editor",
+            "text": "x",
+        },
+        "",
+    )
+    assert "couldn't verify" in result
+    assert "foreground" in result and "switch to visible" in result
+    assert vp.calls == []
+
+    target2 = d._El("One", "Button", 100, 100, False, patterns=("invoke",))
+    invoke = _Invoke()
+    _windows_setup(
+        monkeypatch,
+        target2,
+        _Ctrl(name="One", kind="ButtonControl", patterns={10000: invoke}),
+        exe="calculatorapp.exe",
+    )
+    monkeypatch.setattr(d, "_foreground_window", lambda: 0)
+    result = d.run(
+        "desktop_click",
+        {"app": "win-test", "background": True, "name": "One"},
+        "",
+    )
+    assert "couldn't verify" in result and "foreground" in result
+    assert invoke.calls == []
+
+
+def test_background_replace_command_passes_explicit_replace_flag():
+    assert p.parse('replace #1 "New text"') == (
+        "replace",
+        {"text": "New text", "id": 1},
+    )
+    calls = []
+
+    def tool(conv, name, args, said=""):
+        calls.append((name, args))
+        return "Prepared but NOT done yet; the user must confirm."
+
+    stop = NS(why="", quiet_until=0.0, timed_out=False)
+    out = p._do(
+        "t",
+        "replace",
+        {"text": "New text", "id": 1},
+        "replace text",
+        stop,
+        tool,
+        "win-notepad",
+        background="win-notepad",
+    )
+    assert "Prepared but NOT done" in out
+    assert calls == [
+        (
+            "desktop_type",
+            {
+                "text": "New text",
+                "app": "win-notepad",
+                "background": True,
+                "id": 1,
+                "replace": True,
+            },
+        )
+    ]

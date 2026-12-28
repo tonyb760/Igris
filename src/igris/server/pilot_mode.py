@@ -84,8 +84,12 @@ Background Mode uses only the UI Automation patterns the control reports in
 "patterns=..." details. Answer ONLY with commands, one per line, nothing else:
 click "Name" or click #N       use the control's supported pattern (Invoke,
                                SelectionItem, Toggle or ExpandCollapse)
-type "text" or type #N "text"  set text with ValuePattern; if you omit #N and
-                               there is exactly one writable field it is used
+type "text" or type #N "text"  set text with ValuePattern in an EMPTY field;
+                               if you omit #N and there is exactly one writable
+                               field it is used
+replace "text" or replace #N "text"  replace existing field content; only when
+                               the user explicitly asked to replace it (asks for
+                               confirmation first)
 scroll down | scroll up        use ScrollPattern (pageup/pagedown also map here)
 wait MS                        at most 3000
 say "short reply"
@@ -99,13 +103,16 @@ Background Mode rules:
   can be clicked. patterns=none cannot be acted on in the background.
 - Never repeat an action that did not change the screen. If an action is
   unsupported, say why in done and stop; never assume the foreground fallback.
-- To enter text, use type directly; do not click a text field first.
+- To enter text into an empty field, use type directly; do not click a text field
+  first. Never overwrite populated content with type; use replace only when the
+  user explicitly asked to replace the existing content, and expect confirmation.
 - Never type passwords, PINs or card numbers. Never close, delete or change
   anything the request didn't ask for.
 """
 
 _CMD = re.compile(
-    r"^(?P<cmd>open|click|point|type|press|scroll|wait|say|done)\b\s*(?P<rest>.*)$",
+    r"^(?P<cmd>open|click|point|type|replace|press|scroll|wait|say|done)\b"
+    r"\s*(?P<rest>.*)$",
     re.I,
 )
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -458,7 +465,7 @@ def parse(line: str) -> tuple[str, dict[str, Any]] | None:
         }
     if cmd in ("open", "point", "say", "done"):
         return (cmd, {"text": text or rest}) if (text or rest) else None
-    if cmd == "type":
+    if cmd in ("type", "replace"):
         return (cmd, {"text": text, "id": n}) if text else None
     if cmd == "press":
         keys = rest.strip('"').strip().lower().replace(" ", "")
@@ -851,10 +858,12 @@ def _do(  # noqa: ANN001
                 {**args, "app": background, "background": True},
                 said,
             )
-        if cmd == "type":
+        if cmd in ("type", "replace"):
             args = {"text": a["text"], "app": background, "background": True}
             if a["id"] is not None:
                 args["id"] = a["id"]
+            if cmd == "replace":
+                args["replace"] = True
             return run_tool(conv, "desktop_type", args, said)
         if cmd in ("press", "scroll"):
             return run_tool(
@@ -873,6 +882,11 @@ def _do(  # noqa: ANN001
         return run_tool(conv, "desktop_click", {**args, "app": app}, said)
     if cmd == "point":
         return run_tool(conv, "desktop_point", {"target": a["text"], "app": app}, said)
+    if cmd == "replace":
+        return (
+            "Replacing existing text is only available in Background Mode with "
+            "explicit confirmation; select the field and type in visible Talon instead."
+        )
     if cmd == "type":
         args = {"text": a["text"], "app": app}
         if a["id"] is not None:
@@ -986,7 +1000,7 @@ def _label(cmd: str, a: dict[str, Any]) -> str:
         return a["keys"]
     if cmd == "wait":
         return f"{a['ms']} ms"
-    return "" if cmd == "type" else a.get("text", "")
+    return "" if cmd in ("type", "replace") else a.get("text", "")
 
 
 def run(conv: str, said: str, run_tool=None):  # noqa: ANN001
