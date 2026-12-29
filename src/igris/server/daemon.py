@@ -53,7 +53,21 @@ def run_server(app: Any, *, host: str, port: int, log_level: str = "info") -> No
 
         def watch_exit() -> None:
             # The desktop closes its private pipe on exit.
-            if sys.stdin.buffer.read(1) == b"":
+            if sys.platform == "win32":
+                # Blocking CRT stdin reads can stall native imports during boot.
+                import _winapi
+                import msvcrt
+                import time
+
+                handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+                while not server.should_exit:
+                    try:
+                        _winapi.PeekNamedPipe(handle, 0)
+                    except BrokenPipeError:
+                        server.should_exit = True
+                        return
+                    time.sleep(0.1)
+            elif sys.stdin.buffer.read(1) == b"":
                 server.should_exit = True
 
         threading.Thread(target=watch_exit, daemon=True).start()

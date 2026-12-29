@@ -155,3 +155,24 @@ def test_watchdog_restarts_once_then_honors_quit(monkeypatch):
     monkeypatch.setattr(igris_desktop.time, "sleep", lambda _: None)
     igris_desktop.watchdog()
     assert launch.call_count == 2
+
+
+def test_quit_during_last_health_probe_does_not_restart(monkeypatch):
+    from unittest.mock import Mock
+
+    app = types.SimpleNamespace(done=False, _quitting=False)
+    probes = []
+
+    def unhealthy(timeout):
+        probes.append(timeout)
+        app._quitting = len(probes) == 3
+        app.done = app._quitting
+        return False
+
+    restart = Mock()
+    monkeypatch.setattr(igris_desktop, "_restart_server", restart)
+    monkeypatch.setattr(igris_desktop, "_api_healthy", unhealthy)
+    monkeypatch.setattr(igris_desktop.time, "sleep", lambda _: None)
+    igris_desktop.IgrisApp._server_watch(app)
+    assert len(probes) == 3
+    restart.assert_not_called()
