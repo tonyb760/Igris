@@ -162,54 +162,106 @@ def capture(auto, api, blocked):
     return text
 
 
-def listen(events, key, blocked=()):
-    _, modifiers, vk = SHORTCUTS[key]
-    try:
-        import uiautomation as auto
-    except ImportError:
-        events.put(
-            (
-                "error",
-                "Windows UI Automation is unavailable. Repair Igris.",
-            )
-        )
-        return
+PALETTE_KEYS = {f"F{i}": (f"Ctrl + Shift + F{i}", 6, 0x6F + i) for i in (9, 10, 11)}
 
+
+def listen(events, key, blocked=(), palette="Off", stop=None):
     api = ctypes.windll.user32
+    registered = []
     msg = wintypes.MSG()
-    if not api.RegisterHotKey(None, 1, modifiers | MOD_NOREPEAT, vk):
-        events.put(("error", "Shortcut in use. Choose another in Quick setup."))
-        return
     try:
-        with auto.UIAutomationInitializerInThread():
-            while api.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message != 0x312:
-                    continue
-                try:
+        for ident, value, choices, label in (
+            (1, key, SHORTCUTS, "Selection"),
+            (2, palette, PALETTE_KEYS, "Quick actions"),
+        ):
+            if value == "Off":
+                continue
+            if not isinstance(value, str) or value not in choices:
+                events.put(
+                    (
+                        "error",
+                        f"{label}: invalid shortcut. Choose another in Quick setup.",
+                    )
+                )
+                continue
+            chord, mods, vk = choices[value]
+            if api.RegisterHotKey(None, ident, mods | MOD_NOREPEAT, vk):
+                registered.append(ident)
+            else:
+                events.put(
+                    (
+                        "error",
+                        f"{label}: {chord} unavailable. Choose another in Quick setup.",
+                    )
+                )
+        if not registered:
+            return
+        api.GetForegroundWindow.restype = wintypes.HWND
+        while stop is None or not stop.is_set():
+            # Wait for hotkeys, with a bounded shutdown/reconfiguration delay.
+            if not api.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                api.MsgWaitForMultipleObjects(0, None, False, 200, 0x04FF)
+                continue
+            if msg.message != 0x312 or msg.wParam not in registered:
+                continue
+            if msg.wParam == 2:
+                events.put(("palette", api.GetForegroundWindow()))
+                continue
+            try:
+                import uiautomation as auto
+
+                with auto.UIAutomationInitializerInThread():
                     events.put(("selection", capture(auto, api, blocked)))
-                except Exception:
-                    events.put(("selection", ""))
+            except Exception:
+                events.put(("selection", ""))
     finally:
-        api.UnregisterHotKey(None, 1)
+        for ident in registered:
+            api.UnregisterHotKey(None, ident)
 
 
 class QuickActions:
-    def __init__(self, root, settings, save, endpoint, open_settings, speak=None):
+    def __init__(
+        self, root, settings, save, endpoint, open_settings, speak=None, palette=None
+    ):
         self.root = root
         self.speak = speak
         self.settings = settings
         self.save = save
         self.endpoint = endpoint
         self.open_settings = open_settings
+        self.palette = palette
         self.events = Queue()
         self.window = None
         self.error = ""
-        key = settings.get("selection_key", "Off")
-        if isinstance(key, str) and key in SHORTCUTS:
-            threading.Thread(
-                target=listen, args=(self.events, key, self.exclusions()), daemon=True
-            ).start()
+        self.worker = None
+        self.configure_keys()
         root.after(120, self.poll)
+
+    def close(self):
+        if self.worker:
+            self.stop.set()
+            self.worker.join(timeout=0.5)
+
+    def configure_keys(self):
+        self.close()
+        self.events = Queue()
+        self.error = ""
+        key = self.settings.get("selection_key", "Off")
+        palette = self.settings.get("palette_key", "Off")
+        if key == palette == "Off":
+            return
+        if self.worker and self.worker.is_alive():
+            self.events.put(
+                ("error", "Selection is busy. Save again to activate shortcuts.")
+            )
+            return
+        self.stop = threading.Event()
+        self.worker = threading.Thread(
+            target=listen,
+            args=(self.events, key, self.exclusions(), palette, self.stop),
+            daemon=True,
+        )
+        self.worker.start()
 
     def exclusions(self):
         raw = self.settings.get("selection_exclude", "")
@@ -221,8 +273,10 @@ class QuickActions:
         try:
             kind, value = self.events.get_nowait()
             if kind == "error":
-                self.error = value
+                self.error = (self.error + " " + value).strip()
                 self.setup()
+            elif kind == "palette" and self.palette:
+                self.palette(value)
             elif kind == "selection":
                 self.show(value)
             else:
@@ -298,7 +352,7 @@ class QuickActions:
                 ),
             )
             label(
-                "Select text and use your shortcut after restarting Igris."
+                "Selection shortcut • changes apply on save."
                 "\nLocal by default. Save and reopen after changing cloud access."
             )
             choices = {"Off": "Off"}
@@ -307,10 +361,21 @@ class QuickActions:
             saved = self.settings.get("selection_key")
             choice.set(next((k for k, v in choices.items() if v == saved), "Off"))
             choice.pack(anchor="w")
-            notice = label(
-                self.error
-                or "Restart after saving. Ctrl + Shift + F8 avoids AltGr conflicts."
+            label("Windows Quick actions • optional, works outside Igris")
+            keys = {"Off": "Off", **{v[0]: k for k, v in PALETTE_KEYS.items()}}
+            palette = ttk.Combobox(win, state="readonly", values=list(keys))
+            palette.set(
+                next(
+                    (
+                        k
+                        for k, v in keys.items()
+                        if v == self.settings.get("palette_key")
+                    ),
+                    "Off",
+                )
             )
+            palette.pack(anchor="w")
+            notice = label(self.error or "Ctrl + Shift + F8 avoids AltGr conflicts.")
 
             label("Exclude applications by executable name, separated by commas")
             exclude = ttk.Entry(win, width=46)
@@ -370,6 +435,7 @@ class QuickActions:
                 try:
                     updates = {
                         "selection_key": key,
+                        "palette_key": keys[palette.get()],
                         "selection_local_only": local.get(),
                         "selection_exclude": exclude.get().strip(),
                     }
@@ -380,6 +446,7 @@ class QuickActions:
                     )
                     return
                 self.settings.update(updates)
+                self.configure_keys()
                 win.destroy()
 
             ttk.Button(win, text="Skip", command=win.destroy).pack(side="left")
