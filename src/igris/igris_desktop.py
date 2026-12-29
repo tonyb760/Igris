@@ -335,6 +335,8 @@ def ensure_services() -> None:
             cwd=ROOT,
             stdout=out,
             stderr=out,
+            stdin=subprocess.PIPE,
+            env={**os.environ, "IGRIS_DESKTOP_EXIT_PIPE": "1"},
             creationflags=NOWIN,
         )
         _CHILDREN.append(server_proc)
@@ -400,6 +402,8 @@ def ensure_services() -> None:
                 cwd=ROOT,
                 stdout=out,
                 stderr=out,
+                stdin=subprocess.PIPE,
+                env={**os.environ, "IGRIS_DESKTOP_EXIT_PIPE": "1"},
                 creationflags=NOWIN,
             )
             _CHILDREN.append(server_proc)
@@ -477,6 +481,16 @@ def stop_services() -> None:
 
     procs = {}
     for p in _CHILDREN:
+        if p.poll() is not None:
+            continue
+        # Only the owned API child receives a private stdin pipe.
+        if p.stdin is not None:
+            try:
+                p.stdin.close()
+                p.wait(timeout=5)
+                continue
+            except (OSError, subprocess.TimeoutExpired):
+                log.warning("API shutdown timed out, using process cleanup")
         try:
             proc = psutil.Process(p.pid)
             for c in proc.children(recursive=True):

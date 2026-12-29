@@ -77,3 +77,81 @@ def test_stop_server_ignores_foreign_registered_pid(tmp_path, monkeypatch):
     igris_desktop.stop_server()
 
     assert not foreign.terminated
+
+
+def test_owned_api_exit(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import time
+
+    pytest.importorskip("uvicorn")
+    monkeypatch.setattr(igris_desktop, "_CHILDREN", [])
+    script = """
+from pathlib import Path
+from fastapi import FastAPI
+from igris.server.daemon import run_server
+app = FastAPI()
+@app.on_event("startup")
+async def started():
+    Path("ready").touch()
+@app.on_event("shutdown")
+async def persist():
+    Path("closed").touch()
+run_server(app, host="127.0.0.1", port=0)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "IGRIS_HOME": str(tmp_path), "IGRIS_DESKTOP_EXIT_PIPE": "1"},
+        stdin=subprocess.PIPE,
+    ) as child:
+        try:
+            for _ in range(200):
+                if (tmp_path / "ready").exists() or child.poll() is not None:
+                    break
+                time.sleep(0.05)
+            assert (tmp_path / "ready").exists()
+            igris_desktop._CHILDREN.append(child)
+            igris_desktop.stop_services()
+            assert child.poll() == 0
+            assert (tmp_path / "closed").exists()
+            assert not igris_desktop._CHILDREN
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+@pytest.mark.parametrize("exited", [True, False])
+def test_exit_fallback(monkeypatch, exited):
+    from unittest.mock import Mock
+
+    import psutil
+
+    child = Mock(pid=123)
+    child.poll.return_value = 0 if exited else None
+    child.wait.side_effect = igris_desktop.subprocess.TimeoutExpired("api", 5)
+    proc = Mock(pid=123)
+    proc.children.return_value = []
+    lookup = Mock(return_value=proc)
+    monkeypatch.setattr(psutil, "Process", lookup)
+    monkeypatch.setattr(
+        psutil, "wait_procs", lambda processes, timeout: ([], processes)
+    )
+    monkeypatch.setattr(igris_desktop, "_CHILDREN", [child])
+    igris_desktop.stop_services()
+    if exited:
+        lookup.assert_not_called()
+    else:
+        child.wait.assert_called_once_with(timeout=5)
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+
+
+def test_watchdog_restarts_once_then_honors_quit(monkeypatch):
+    from unittest.mock import Mock
+
+    launch = Mock(side_effect=[3, 0])
+    monkeypatch.setattr(igris_desktop.subprocess, "call", launch)
+    monkeypatch.setattr(igris_desktop.time, "sleep", lambda _: None)
+    igris_desktop.watchdog()
+    assert launch.call_count == 2
