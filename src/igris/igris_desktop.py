@@ -41,6 +41,14 @@ import numpy as np
 
 from igris import voice_id, wake_word
 from igris.core.paths import get_config_dir
+from igris.streaming_voice import (
+    CommandJob,
+    StreamingVoiceController,
+    VoiceAction,
+    VoiceCommandQueue,
+    is_cancel_phrase,
+    is_low_risk_command,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
@@ -550,8 +558,11 @@ def is_echo(heard: str, said: list[str]) -> bool:
 
 
 def is_barge_in(heard: str, said: list[str]) -> bool:
-    """The user talking over Igris: 3+ real words, under 30% of them its own. Whisper
-    invents words from short noise ("I'm sorry, I'm sorry"), so two isn't enough."""
+    """The user talking over Igris: a clear stop/cancel phrase, or 3+ real words with
+    under 30% of them its own. Whisper invents words from short noise ("I'm sorry,
+    I'm sorry"), so a non-command word alone isn't enough."""
+    if is_cancel_phrase(heard):
+        return True
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
 
@@ -568,6 +579,8 @@ class Mouth:
         self.busy = False
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
+        self._cancel_hooks: list = []
+        self._hooks_lock = threading.Lock()
         self.voice_pref = {
             "engine": "igris",
             "igris_voice": "",
@@ -593,11 +606,33 @@ class Mouth:
         """Selection results must never enter the online synthesis queue."""
         self.ready.put((self.gen, text, None))
 
+    def add_cancel_hook(self, hook) -> None:
+        lock = getattr(self, "_hooks_lock", None)
+        if lock is None:
+            self._hooks_lock = threading.Lock()
+            self._cancel_hooks = []
+        with lock:
+            self._cancel_hooks.append(hook)
+
     def stop(self) -> None:
         import sounddevice as sd
 
         self.gen += 1
-        sd.stop()
+        # Close any in-flight Brain response before cutting local playback:
+        # provider/network waits should not keep an interrupted turn alive.
+        lock = getattr(self, "_hooks_lock", None)
+        if lock is not None:
+            with lock:
+                hooks = list(self._cancel_hooks)
+            for hook in hooks:
+                try:
+                    hook(self.gen)
+                except Exception:
+                    log.debug("Voice cancel hook failed", exc_info=True)
+        try:
+            sd.stop()
+        except Exception:
+            log.debug("Audio stop failed", exc_info=True)
         if self._sapi is not None:
             try:
                 self._sapi.Speak("", 3)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak
@@ -847,6 +882,23 @@ class Brain:
     def __init__(self, mouth: Mouth):
         self.mouth = mouth
         self.history: list[dict] = []
+        self._response_lock = threading.Lock()
+        self._active_response = None
+        if hasattr(mouth, "add_cancel_hook"):
+            mouth.add_cancel_hook(self._on_mouth_cancel)
+
+    def _on_mouth_cancel(self, *_args) -> None:
+        self.cancel()
+
+    def cancel(self) -> None:
+        """Abort the in-flight provider stream (called by Mouth.stop / voice cancel)."""
+        with self._response_lock:
+            response = self._active_response
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                log.debug("Could not close active reply stream", exc_info=True)
 
     def ask(self, text: str, profile: str | None = None, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
@@ -875,21 +927,35 @@ class Brain:
                     "profile": profile,
                 },
             ) as r:
-                r.raise_for_status()
-                for delta in r.iter_text():
-                    if gen != self.mouth.gen:  # interrupted
-                        break
-                    full += delta
-                    pending += delta
-                    while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
-                        self.mouth.say(_persona(m.group(1)))
-                        pending = pending[m.end() :]
+                with self._response_lock:
+                    self._active_response = r
+                try:
+                    r.raise_for_status()
+                    for delta in r.iter_text():
+                        if gen != self.mouth.gen:  # interrupted
+                            break
+                        full += delta
+                        pending += delta
+                        while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
+                            self.mouth.say(_persona(m.group(1)))
+                            pending = pending[m.end() :]
+                finally:
+                    with self._response_lock:
+                        if self._active_response is r:
+                            self._active_response = None
         except Exception as exc:
-            log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry, I can't reach my brain right now."
-            pending = pending or full
+            if gen == self.mouth.gen:
+                log.warning("Brain request failed (%s)", type(exc).__name__)
+                full = full or "Sorry, I can't reach my brain right now."
+                pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
+        if gen != self.mouth.gen:
+            # Interrupted turn: do not speak, save a partial reply, or replay it.
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
+            self.mouth.last_spoke = time.time()
+            return full
         # History goes back to the cloud, so it keeps "my creator" (no name).
         reply = full.strip()
         if reply:
@@ -929,7 +995,7 @@ class Brain:
             if r.status_code >= 400:
                 log.warning("Voice history save failed: HTTP %s", r.status_code)
         except Exception as exc:
-            log.warning("Voice history save failed: %s", exc)
+            log.warning("Voice history save failed (%s)", type(exc).__name__)
 
 
 # -- ears ------------------------------------------------------------------------------------
@@ -988,10 +1054,185 @@ def _voice_frames(frames: list[np.ndarray], noise: float) -> int:
     )
 
 
+def _decode_command(stt, audio: np.ndarray, lang_code: str) -> str:  # noqa: ANN001
+    segs, _ = stt.transcribe(
+        audio,
+        language=lang_code,
+        beam_size=5,
+        vad_filter=True,
+        initial_prompt=_STT_HINTS if lang_code == "en" else None,
+        hotwords=os.environ.get("IGRIS_STT_HOTWORDS", "").strip() or None,
+    )
+    return (
+        wake_word.prefix_regex()
+        .sub("", " ".join(seg.text for seg in segs).strip())
+        .strip()
+    )
+
+
+def _early_command(text: str) -> bool:
+    return bool(is_low_risk_command(text) or is_cancel_phrase(text))
+
+
 class Ears:
     def __init__(self, app: IgrisApp):
         self.app = app
         self.restart = threading.Event()
+        self._voice_controller: StreamingVoiceController | None = None
+        self._voice_queue: VoiceCommandQueue | None = None
+        self.on_voice_event = None
+
+    def _voice(self) -> StreamingVoiceController:
+        controller = getattr(self, "_voice_controller", None)
+        if controller is None:
+            controller = StreamingVoiceController()
+            self._voice_controller = controller
+        return controller
+
+    def _queue(self) -> VoiceCommandQueue:
+        queue_ = getattr(self, "_voice_queue", None)
+        if queue_ is None:
+            queue_ = VoiceCommandQueue(
+                self._run_voice_job,
+                stop_callback=self._stop_voice_job,
+                name="igris-voice-commands",
+            )
+            self._voice_queue = queue_
+        return queue_
+
+    def _run_voice_job(self, job: CommandJob) -> None:
+        """The single worker entry point for desktop voice/Brain requests."""
+        self.app.conversing = True
+        brain = getattr(self.app, "brain", None)
+        if brain is None:
+            return
+        brain.ask(job.text, job.profile)
+
+    def _stop_voice_job(self, _job: CommandJob, reason: str) -> None:
+        self._handle_voice_stop(reason)
+
+    def _handle_voice_stop(self, reason: str) -> None:
+        reason = reason or "cancellation"
+        if reason == "cancellation":
+            if getattr(self.app, "pilot", ""):
+                self.app._set_pilot(False)
+            try:
+                self.app.mouth.stop()
+            except Exception:
+                log.debug("Could not stop speech", exc_info=True)
+            self.app.conversing = False
+            return
+        try:
+            self.app.mouth.stop()
+        except Exception:
+            log.debug("Could not stop speech", exc_info=True)
+        self._cancel_pilot_run(reason)
+
+    def _cancel_pilot_run(self, reason: str) -> None:
+        """Stop the active Talon run without disarming Talon mode (for corrections)."""
+        if not getattr(self.app, "pilot", ""):
+            return
+        try:
+            httpx.post(
+                f"{API}/v1/igris/pilot/cancel",
+                json={"reason": reason},
+                timeout=2,
+            )
+        except Exception:
+            log.debug("Could not cancel active Talon run", exc_info=True)
+
+    def _emit_voice_event(self, action: VoiceAction) -> None:
+        callback = getattr(self, "on_voice_event", None)
+        if callable(callback):
+            try:
+                callback(action)
+            except Exception as exc:
+                log.debug("Voice event callback failed (%s)", type(exc).__name__)
+
+    def _sync_voice_echo(self) -> None:
+        mouth = getattr(self.app, "mouth", None)
+        said = getattr(mouth, "said", None) if mouth is not None else None
+        if not said:
+            return
+        controller = self._voice()
+        try:
+            for item in list(said):
+                at, text = item
+                controller.assistant_said(text, at=at)
+        except Exception:
+            return
+
+    def _observe_voice_actions(self, actions: list[VoiceAction]) -> None:
+        """Log/emit partial planning events without executing speculative controls."""
+        for action in actions:
+            if action.type in ("partial", "plan", "suppress", "hold", "confirm"):
+                self._emit_voice_event(action)
+                log.info(
+                    "Voice %s: intent=%s reason=%s revision=%s",
+                    action.type,
+                    action.intent or "-",
+                    action.reason or "-",
+                    action.revision,
+                )
+
+    def _handle_voice_actions(
+        self,
+        actions: list[VoiceAction],
+        speaker: dict | None,
+    ) -> None:
+        for action in actions:
+            self._emit_voice_event(action)
+            if action.type in ("partial", "final", "plan"):
+                log.info(
+                    "Voice %s: intent=%s revision=%s",
+                    action.type,
+                    action.intent or "-",
+                    action.revision,
+                )
+                continue
+            if action.type == "suppress":
+                log.info("Voice suppressed: reason=%s", action.reason or "-")
+                continue
+            if action.type in ("hold", "confirm"):
+                log.info(
+                    "Voice %s: reason=%s intent=%s",
+                    action.type,
+                    action.reason or "-",
+                    action.intent or "-",
+                )
+                continue
+            if action.type == "cancel":
+                reason = action.reason or "cancellation"
+                queue_ = self._queue()
+                _pending, active = queue_.cancel_all(reason)
+                if reason == "cancellation" and not active:
+                    self._handle_voice_stop(reason)
+                continue
+            if action.type != "dispatch":
+                continue
+            if speaker is None:
+                continue
+            text = action.text
+            echo = getattr(self.app.mouth, "echo", None)
+            try:
+                if callable(echo) and echo(text):
+                    log.info("Ignored: Igris's own voice")
+                    continue
+            except Exception:
+                pass
+            self.app.conversing = True
+            job = self._queue().submit(
+                text,
+                command_id=action.command_id,
+                profile=speaker.get("id") if isinstance(speaker, dict) else speaker,
+                speculative=action.speculative,
+                sensitive=action.sensitive,
+                kind=action.intent,
+                reason=action.reason,
+            )
+            # Let fast local routing / test doubles enter the worker promptly.
+            if job.entered.wait(0.5):
+                job.finished.wait(0.01)
 
     @staticmethod
     def _wake_model():
@@ -1026,9 +1267,9 @@ class Ears:
         except Exception:  # noqa: BLE001 - a failed check must not wake Igris
             return False
         if rx.search(confirm):
-            log.info("Wake confirmed: %r", confirm[:80])
+            log.info("Wake confirmed (chars=%d)", len(confirm))
             return True
-        log.info("Wake ignored (not confirmed): %r", heard[:80])
+        log.info("Wake ignored (not confirmed; chars=%d)", len(heard))
         return False
 
     @staticmethod
@@ -1041,7 +1282,7 @@ class Ears:
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
-        log.info("Burst: %r", heard.strip()[:80])
+        log.info("Burst heard (chars=%d)", len(heard.strip()))
         return heard
 
     def run(self) -> None:
@@ -1133,10 +1374,20 @@ class Ears:
                 self.app.set_state("paused")
                 continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+            queue_busy = False
+            queue_ = getattr(self, "_voice_queue", None)
+            if queue_ is not None:
+                try:
+                    queue_busy = queue_.has_active()
+                except Exception:
+                    queue_busy = False
             follow = (
                 not mouth.speaking
-                and time.time() - mouth.last_spoke < s["follow_up_s"]
                 and self.app.conversing
+                and (
+                    time.time() - mouth.last_spoke < s["follow_up_s"]
+                    or queue_busy  # keep listening while a voice/Talon job runs
+                )
             )
             # While Igris talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
@@ -1186,19 +1437,29 @@ class Ears:
                     mouth.stop()
                     self.app.set_state("hearing")
                     self._hear(stream, stt, frames, noise, from_wake=True, lang_code=lang_code)
-                elif (
-                    mouth.speaking
-                    and is_barge_in(
-                        heard, [t for at, t in mouth.said if time.time() - at < 20]
+                elif speaker is not None and (
+                    (
+                        mouth.speaking
+                        and is_barge_in(
+                            heard,
+                            [t for at, t in mouth.said if time.time() - at < 20],
+                        )
                     )
-                    and speaker is not None
+                    or (bool(self.app.pilot) and is_cancel_phrase(heard))
                 ):
                     self.app.speaker = speaker
-                    # You talked over Igris: stop and listen, no wake word needed.
-                    log.info("Barge-in")
+                    # You talked over Igris, or said a plain stop/cancel while
+                    # Talon is active: stop and listen, no wake word needed.
+                    log.info(
+                        "Barge-in"
+                        if mouth.speaking
+                        else "Talon stop/cancel without wake word"
+                    )
                     mouth.stop()
                     self.app.set_state("hearing")
-                    self._hear(stream, stt, frames, noise, from_wake=False, lang_code=lang_code)
+                    self._hear(
+                        stream, stt, frames, noise, from_wake=False, lang_code=lang_code
+                    )
             else:
                 pre.append(chunk)
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
@@ -1222,6 +1483,19 @@ class Ears:
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
+        preview = None
+        preview_reported = False
+        preview_text = ""
+        early = (
+            lang_code == "en"
+            and bool(self.app.pilot)
+            and s["pause_s"] > 1.0
+            and os.environ.get("IGRIS_TALON_STREAMING", "1") != "0"
+            and os.environ.get("IGRIS_TALON_EARLY_OPEN") != "0"
+        )
+        self._sync_voice_echo()
+        controller = self._voice()
+        utterance_id = f"utt-{uuid.uuid4().hex[:10]}"
         while time.time() - start < 20:
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
@@ -1229,7 +1503,55 @@ class Ears:
                 noise * 2.5, 400
             ):
                 last_voice, voiced = time.time(), True
-            if voiced and time.time() - last_voice > s["pause_s"]:
+                # A correction invalidates the speculative transcript.
+                if preview is not None:
+                    preview.join()
+                    preview = None
+                    preview_reported = False
+                    preview_text = ""
+            silence = time.time() - last_voice
+            if early and voiced and silence >= 0.48 and preview is None:
+                from concurrent.futures import Future
+
+                partial = Future()
+                clip = np.concatenate(frames).astype(np.float32) / 32768.0
+
+                def decode(samples=clip, result=partial):
+                    try:
+                        result.set_result(_decode_command(stt, samples, lang_code))
+                    except Exception as exc:
+                        result.set_exception(exc)
+
+                preview = threading.Thread(target=decode, daemon=True)
+                preview.start()
+                preview_reported = False
+                preview_text = ""
+            if preview is not None and not preview.is_alive() and not preview_reported:
+                preview_reported = True
+                try:
+                    preview_text = partial.result()
+                except Exception:
+                    preview_text = ""
+                if preview_text:
+                    self._sync_voice_echo()
+                    self._observe_voice_actions(
+                        controller.partial(
+                            preview_text,
+                            utterance_id=utterance_id,
+                            stable=False,
+                            follow_up=not from_wake,
+                        )
+                    )
+            if (
+                preview is not None
+                and not preview.is_alive()
+                and preview_reported
+                and silence >= 1.0
+                and preview_text
+                and _early_command(preview_text)
+            ):
+                break
+            if voiced and silence > s["pause_s"]:
                 break
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
@@ -1239,19 +1561,22 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
-        # beam 5 + the words Igris hears most: as fast as greedy here, fewer mishearings
-        # ("bug boundary"). For more accuracy set IGRIS_DESKTOP_STT=small (about 4x slower on CPU).
-        segs, _ = stt.transcribe(
-            audio,
-            language=lang_code,
-            beam_size=5,
-            vad_filter=True,
-            initial_prompt=_STT_HINTS if lang_code == "en" else None,
-            hotwords=os.environ.get("IGRIS_STT_HOTWORDS", "").strip() or None,
+        if preview is not None:
+            preview.join()
+            if not preview_reported:
+                try:
+                    preview_text = partial.result()
+                except Exception:
+                    preview_text = ""
+                preview_reported = True
+        used_early = bool(
+            preview is not None and preview_text and _early_command(preview_text)
         )
-        text = " ".join(seg.text for seg in segs).strip()
-        text = wake_word.prefix_regex().sub("", text).strip()
-        log.info("Heard: %s", text[:200])
+        if used_early:
+            text = preview_text
+        else:
+            text = _decode_command(stt, audio, lang_code)
+        log.info("Speech command decoded")
         if not text or _HALLUCINATION.match(text):
             if from_wake:
                 self.app.mouth.say(self._yes_phrase())
@@ -1274,14 +1599,26 @@ class Ears:
                 "Okay, I've stopped listening. Say 'Igris' when you need me."
             )
             return
-        if _STOP.match(text):
-            self.app.mouth.stop()
-            self.app.conversing = False
+        if used_early and (
+            not self.app.pilot or not s["listening"] or self.app.hud_listening
+        ):
+            self.app.set_state("idle")
             return
-        self.app.conversing = True
-        threading.Thread(
-            target=self.app.brain.ask, args=(text, speaker.get("id")), daemon=True
-        ).start()
+        self._sync_voice_echo()
+        if used_early:
+            actions = controller.partial(
+                text,
+                utterance_id=utterance_id,
+                stable=True,
+                follow_up=not from_wake,
+            )
+        else:
+            actions = controller.final(
+                text,
+                utterance_id=utterance_id,
+                follow_up=not from_wake,
+            )
+        self._handle_voice_actions(actions, speaker)
 
 
 # -- HUD window + floating widget ------------------------------------------------------------------

@@ -23,5 +23,7 @@ def test_talking_over_igris_interrupts_it():
 
     assert is_barge_in("wait, open chrome instead", SAID)
     assert is_barge_in("stop talking please", SAID)
+    assert is_barge_in("stop", SAID)  # short spoken stop is a real barge-in
+    assert is_barge_in("cancel", SAID)
     assert not is_barge_in("artificial intelligence created", SAID)  # its own voice
     assert not is_barge_in("uh", SAID)  # a cough or one word: keep talking

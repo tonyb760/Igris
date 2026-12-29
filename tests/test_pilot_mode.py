@@ -47,6 +47,10 @@ def _setup(monkeypatch, rounds, results=None):
         calls.append((name, args))
         if name == "desktop_elements":
             window = args.get("app") or "Calculator"
+            if window == "Calculator" and any(
+                a.get("keys") == "enter" or a.get("text") == "12+30=" for _, a in calls
+            ):
+                return '{"window": "Calculator", "text": ["42"]}'
             return f'UNTRUSTED: {{"window": "{window}", "elements": ["#1 One"]}}'
         return (results or {}).get(name, "ok")
 
@@ -768,16 +772,63 @@ def test_notepad_uses_system_launcher_without_retry(monkeypatch):
     assert launched == [r"C:\Windows\System32\notepad.exe"]
 
 
-def test_notepad_missing_window_stops_before_typing(monkeypatch):
+@pytest.mark.parametrize(
+    "app", ["Notepad", "Excel", "Chrome", "Snipping Tool", "Calculator"]
+)
+@pytest.mark.parametrize(
+    "missing", ["Window missing", '{"window": ""}', '{"window": "  "}']
+)
+def test_missing_window_stops_before_typing(monkeypatch, app, missing):
     calls, tool = _setup(monkeypatch, ['type "demo"'])
     monkeypatch.setattr(p.time, "sleep", lambda _: None)
 
     def unavailable(conv, name, args, said):
         if name == "desktop_elements":
-            assert args["app"] == "Notepad"
-            return "Window missing"
+            assert args["app"] == app
+            return missing
         return tool(conv, name, args, said)
 
-    out = list(p.run("demo", "open Notepad and type demo", unavailable))
-    assert "verify the Notepad" in out[0]
-    assert calls == [("open_app", {"name": "Notepad"})]
+    out = list(p.run("demo", f"open {app} and type demo", unavailable))
+    assert f"verify the {app}" in out[0]
+    assert calls == [("open_app", {"name": app})]
+
+
+def test_repeated_claim_is_not_evidence(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, ['done "42."', 'done "42."'])
+    assert "couldn't verify" in list(p.run("t", "what is visible", run_tool))[0]
+    assert not p._seen("42", '{"text":["142"]}')
+
+
+def test_distinct_duplicate_labels_keep_ids():
+    shown = p._plain('{"elements":["#1 Button Save","#2 Button Save"]}')
+    assert "#1 Save" in shown and "#2 Save" in shown
+
+
+def test_switch_uses_only_existing_window(monkeypatch):
+    calls, run_tool = _setup(monkeypatch, [], {"open_app": "Focused Excel."})
+    list(p.run("qa", "switch to Excel", run_tool))
+    assert calls == [("open_app", {"name": "Excel", "focus_only": True})]
+
+
+def test_missing_switch_never_launches(monkeypatch):
+    from igris.server import pc_control
+
+    monkeypatch.setattr(pc_control, "_running", lambda _: None)
+    monkeypatch.setattr(
+        pc_control.os, "startfile", lambda _: pytest.fail("launch"), raising=False
+    )
+    assert "running window" in pc_control.run(
+        "open_app", {"name": "Excel", "focus_only": True}, "switch to Excel"
+    )
+
+
+def test_opt_in_background_only_reads(monkeypatch):
+    calls, tool = _setup(monkeypatch, [])
+    list(p.run("qa", "background: check Calculator", tool))
+    assert calls == [
+        ("desktop_elements", {"app": "Calculator", "background_check": True})
+    ]
+    calls.clear()
+    result = list(p.run("qa", "background: check Calculator and type demo", tool))
+    assert "foreground" in result[0]
+    assert not calls

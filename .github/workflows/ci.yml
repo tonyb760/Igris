@@ -43,7 +43,7 @@ jobs:
 
       - name: Install dependencies
         shell: bash
-        run: uv sync --extra dev --extra server
+        run: uv sync --extra dev --extra server --extra browser
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -112,6 +112,10 @@ jobs:
             tests/speech/test_voice_io.py \
             tests/test_owner_lock.py \
             tests/test_pilot_mode.py \
+            tests/test_talon_voice.py \
+            tests/test_streaming_voice.py \
+            tests/test_background_mode.py \
+            tests/test_screen_intelligence.py \
             tests/test_installed_apps.py \
             tests/test_quick_actions.py \
             tests/test_project_facts.py \

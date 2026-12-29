@@ -16,7 +16,10 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as w
 import functools
+import hashlib
+import json
 import math
+import os
 import re
 import time
 from typing import Any, Callable, NamedTuple
@@ -37,7 +40,11 @@ TOOLS = [
                     "app": {
                         "type": "string",
                         "description": "App name, e.g. Edge, File Explorer, Settings, Notepad; empty = the active window",
-                    }
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "Read a specific background window via UI Automation without taking focus or using the mouse/keyboard.",
+                    },
                 },
             },
         },
@@ -52,10 +59,18 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "id": {"type": "integer"},
+                    "element_id": {
+                        "type": "string",
+                        "description": "Stable id from desktop_elements details",
+                    },
                     "name": {"type": "string"},
                     "app": {"type": "string"},
                     "double": {"type": "boolean"},
                     "right": {"type": "boolean"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Use a supported semantic UI Automation pattern in the bound background window instead of the mouse.",
+                    },
                 },
             },
         },
@@ -93,8 +108,20 @@ TOOLS = [
                 "properties": {
                     "text": {"type": "string"},
                     "id": {"type": "integer"},
+                    "element_id": {
+                        "type": "string",
+                        "description": "Stable id from desktop_elements details",
+                    },
                     "field": {"type": "string"},
                     "app": {"type": "string"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Set the value with ValuePattern in the bound background window instead of typing with the keyboard.",
+                    },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "Explicit replacement intent for background text entry. Required before replacing a non-empty field and still requires confirmation.",
+                    },
                 },
                 "required": ["text"],
             },
@@ -107,7 +134,14 @@ TOOLS = [
             "description": "Press a real key or shortcut in a desktop app, e.g. 'f12', 'ctrl+s', 'ctrl+shift+i', 'enter', 'alt+tab'.",
             "parameters": {
                 "type": "object",
-                "properties": {"keys": {"type": "string"}, "app": {"type": "string"}},
+                "properties": {
+                    "keys": {"type": "string"},
+                    "app": {"type": "string"},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Use a semantic UI Automation pattern in the bound background window instead of physical keys.",
+                    },
+                },
                 "required": ["keys"],
             },
         },
@@ -160,6 +194,20 @@ _VK = {
     "printscreen": 0x2C,
 }
 _VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
+# Arrows/navigation keys must carry the extended-key flag or some apps treat
+# them as numpad keys / ignore Alt+Left back navigation.
+_EXTENDED_KEYS = {
+    0x21,
+    0x22,
+    0x23,
+    0x24,
+    0x25,
+    0x26,
+    0x27,
+    0x28,
+    0x2D,
+    0x2E,
+}
 
 _user32 = ctypes.windll.user32
 _kernel32 = ctypes.windll.kernel32
@@ -233,11 +281,13 @@ def press(combo: str, hwnd: int | None = None) -> str | None:
         for vk in vks:
             if reason := _input_blocked(hwnd):
                 return reason
-            _user32.keybd_event(vk, 0, 0, 0)
+            flags = 0x0001 if vk in _EXTENDED_KEYS else 0  # KEYEVENTF_EXTENDEDKEY
+            _user32.keybd_event(vk, 0, flags, 0)
             held.append(vk)
     finally:
         for vk in reversed(held):
-            _user32.keybd_event(vk, 0, 2, 0)
+            flags = 0x0001 if vk in _EXTENDED_KEYS else 0
+            _user32.keybd_event(vk, 0, flags | 0x0002, 0)
     return None
 
 
@@ -432,11 +482,96 @@ def type_text(
 # -- UI Automation -----------------------------------------------------------------
 
 
+# Opaque window target tokens: a title can change or be shared by several windows,
+# so Talon and desktop tools carry this token between observations and actions.
+# A token is valid only while its original window handle, process and process
+# start time still agree and the window is still visible.
+_TARGETS: dict[str, dict[str, Any]] = {}
+_TARGET_LIMIT = 64
+_TARGET_PREFIX = "win-"
+
+
+def _window_pid(hwnd: int) -> int:
+    pid = w.DWORD()
+    try:
+        _user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
+    except Exception:  # noqa: BLE001 - invalid/synthetic handles in tests
+        return 0
+    return int(pid.value)
+
+
+def _process_start(pid: int) -> int:
+    if pid <= 0:
+        return 0
+    try:
+        return int(psutil.Process(pid).create_time() * 1000)
+    except Exception:  # noqa: BLE001 - process may have exited
+        return 0
+
+
+def _register_window_token(win: Any) -> str:
+    """Return an opaque token for *win*, remembering hwnd+process identity."""
+    hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+    if hwnd <= 0:
+        return ""
+    pid = _window_pid(hwnd)
+    created = _process_start(pid)
+    digest = hashlib.sha1(f"{hwnd}:{pid}:{created}".encode()).hexdigest()[:16]
+    token = _TARGET_PREFIX + digest
+    _TARGETS.pop(token, None)
+    _TARGETS[token] = {
+        "hwnd": hwnd,
+        "pid": pid,
+        "created": created,
+        "title": str(getattr(win, "Name", "") or "")[:120],
+    }
+    while len(_TARGETS) > _TARGET_LIMIT:
+        _TARGETS.pop(next(iter(_TARGETS)))
+    return token
+
+
+def _target_problem(app: str) -> str:
+    """Explain why an opaque target token is no longer safe, or return ''."""
+    text = str(app or "").strip()
+    if not text.startswith(_TARGET_PREFIX):
+        return ""
+    info = _TARGETS.get(text)
+    if not info:
+        return (
+            "That window reference is stale or unknown, so I stopped. "
+            "Call desktop_elements again to get the current window."
+        )
+    hwnd = int(info["hwnd"])
+    try:
+        if not _user32.IsWindow(hwnd) or not _user32.IsWindowVisible(hwnd):
+            return "The target window is gone or hidden, so I stopped."
+    except Exception:  # noqa: BLE001
+        return "The target window could not be checked, so I stopped."
+    pid = _window_pid(hwnd)
+    if info["pid"] and pid != info["pid"]:
+        return "The target window changed to another process, so I stopped."
+    if info["created"] and _process_start(pid) != info["created"]:
+        return "The target window's process was replaced, so I stopped."
+    return ""
+
+
 def _window(app: str) -> Any:
-    """Top-level window for *app* (process or title match), or the active one."""
+    """Top-level window for *app* (target token, process/title match, or active)."""
     import uiautomation as auto
 
-    want = (app or "").lower().strip().removesuffix(".exe")
+    text = (app or "").strip()
+    if text.startswith(_TARGET_PREFIX):
+        if _target_problem(text):
+            return None
+        hwnd = int(_TARGETS[text]["hwnd"])
+        try:
+            control = auto.ControlFromHandle(hwnd)
+            if control is not None and control.NativeWindowHandle == hwnd:
+                return control
+        except Exception:  # noqa: BLE001 - treated as stale by callers
+            return None
+        return None
+    want = text.lower().removesuffix(".exe")
     if not want or want in {"active", "current", "this"}:
         return auto.ControlFromHandle(_front())
     hwnd = _find_hwnd(want, _APPS.get(want, want))
@@ -486,6 +621,102 @@ def app_window(app: str) -> int | None:
 
 
 _BROWSERS = {"msedge", "chrome", "firefox", "brave", "opera", "vivaldi"}
+_NAVIGABLE = _BROWSERS | {"explorer"}
+
+
+def active_window_info() -> dict[str, Any]:
+    """Identity/kind of the active (non-Igris) window for deterministic routing."""
+    hwnd = _front()
+    pid = _window_pid(hwnd)
+    try:
+        exe = psutil.Process(pid).name().lower().removesuffix(".exe") if pid else ""
+    except psutil.Error:
+        exe = ""
+    n = _user32.GetWindowTextLengthW(hwnd) if hwnd else 0
+    buf = ctypes.create_unicode_buffer(n + 1)
+    if hwnd:
+        _user32.GetWindowTextW(hwnd, buf, n + 1)
+    return {
+        "hwnd": int(hwnd or 0),
+        "title": buf.value,
+        "exe": exe,
+        "is_browser": exe in _BROWSERS,
+        "navigation_supported": exe in _NAVIGABLE,
+    }
+
+
+def window_handles_for_app(app: str) -> list[int]:
+    """Visible top-level windows belonging to an app (including minimised ones).
+
+    Matches both process-name aliases and UWP-hosted windows whose exact title
+    is the app name (Calculator/Settings run under ApplicationFrameHost).
+    """
+    want = (app or "").lower().strip().removesuffix(".exe")
+    if not want or want in {"active", "current", "this"}:
+        return []
+    alias = _APPS.get(want, want)
+    found: list[tuple[int, int]] = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(hwnd: int, _lp: int) -> bool:
+        n = _user32.GetWindowTextLengthW(hwnd)
+        if not n or not _user32.IsWindowVisible(hwnd):
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        _user32.GetWindowTextW(hwnd, buf, n + 1)
+        if buf.value == "Igris" or _ours(hwnd):
+            return True
+        pid = _window_pid(hwnd)
+        if pid and _automated(pid):
+            return True
+        try:
+            exe = psutil.Process(pid).name().lower().removesuffix(".exe")
+        except psutil.Error:
+            exe = ""
+        title = buf.value.lower()
+        exe_hit = exe == alias or bool(alias and alias in exe)
+        rank = (
+            4
+            if exe_hit and want in title
+            else 3
+            if title == want
+            else 2
+            if exe_hit
+            else 0
+        )
+        if rank >= 2:
+            found.append((rank, hwnd))
+        return True
+
+    _user32.EnumWindows(each, 0)
+    found.sort(key=lambda item: -item[0])
+    return [hwnd for _rank, hwnd in found]
+
+
+def window_control(hwnd: int, action: str) -> str:
+    """Minimise or maximise an explicit window and verify Windows applied it."""
+    if action not in {"minimize", "maximize"}:
+        return f"Unsupported window action “{action}”."
+    from igris.server import pilot_mode
+
+    if reason := pilot_mode.input_cancel_reason():
+        return reason
+    hwnd = int(hwnd)
+    try:
+        if not _user32.IsWindow(hwnd) or not _user32.IsWindowVisible(hwnd):
+            return "The target window is gone, so I stopped."
+        command = 6 if action == "minimize" else 3  # SW_MINIMIZE / SW_MAXIMIZE
+        _user32.ShowWindow(hwnd, command)
+        time.sleep(0.15)
+        if action == "minimize":
+            verified = bool(_user32.IsIconic(hwnd))
+        else:
+            verified = bool(_user32.IsZoomed(hwnd))
+    except Exception:  # noqa: BLE001 - fail closed on any Win32 error
+        return f"Windows wouldn't let me {action} that window."
+    if not verified:
+        return f"Windows didn't {action} that window, so I stopped."
+    return ""
 
 
 def switch_to_tab(site: str) -> bool:
@@ -522,6 +753,14 @@ _APPS = {
     "vscode": "code",
     "calculator": "calculatorapp",
     "notepad": "notepad",
+    "excel": "excel",
+    "word": "winword",
+    "winword": "winword",
+    "powerpoint": "powerpnt",
+    "powerpnt": "powerpnt",
+    "outlook": "outlook",
+    "onenote": "onenote",
+    "snipping tool": "snippingtool",
     "terminal": "windowsterminal",
 }
 
@@ -540,15 +779,15 @@ def _automated(pid: int) -> bool:
         return False
 
 
-def _windows(exes: set[str]) -> list[int]:
-    """The user's visible, not minimised windows of these programs (not Igris's own)."""
+def _windows(exes: set[str], include_minimized: bool = False) -> list[int]:
+    """The user's visible windows of these programs (not Igris's own)."""
     out: list[int] = []
 
     @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     def each(hwnd: int, _lp: int) -> bool:
         if (
             _user32.IsWindowVisible(hwnd)
-            and not _user32.IsIconic(hwnd)
+            and (include_minimized or not _user32.IsIconic(hwnd))
             and _user32.GetWindowTextLengthW(hwnd)
         ):
             pid = w.DWORD()
@@ -565,9 +804,36 @@ def _windows(exes: set[str]) -> list[int]:
     return out
 
 
+def _hwnd_still_matches(hwnd: int, want: str, alias: str) -> bool:
+    """A cached handle is only usable while its window still matches the app."""
+    try:
+        if not _user32.IsWindow(hwnd) or not _user32.IsWindowVisible(hwnd):
+            return False
+        n = _user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        _user32.GetWindowTextW(hwnd, buf, n + 1)
+        title = buf.value.lower()
+        if buf.value == "Igris" or _ours(hwnd):
+            return False
+        pid = _window_pid(hwnd)
+        if pid and _automated(pid):
+            return False
+        try:
+            exe = psutil.Process(pid).name().lower().removesuffix(".exe")
+        except psutil.Error:
+            exe = ""
+        return (
+            bool(title)
+            and (exe == alias or bool(alias and alias in exe) or want in title)
+            and bool(title or exe)
+        )
+    except Exception:  # noqa: BLE001 - any doubt means re-enumerate
+        return False
+
+
 def _find_hwnd(want: str, alias: str, min_rank: int = 1) -> int | None:
     cached = _HWNDS.get(want) if min_rank == 1 else None
-    if cached and _user32.IsWindow(cached) and _user32.IsWindowVisible(cached):
+    if cached and _hwnd_still_matches(cached, want, alias):
         return cached
     fg = _user32.GetForegroundWindow()
     exes: dict[int, str] = {}
@@ -650,6 +916,12 @@ class _El(NamedTuple):
     password: bool
     w: int = 0  # size, for the numbered tag drawn in its corner
     h: int = 0
+    eid: str = ""  # opaque-ish stable id for this snapshot/session
+    enabled: bool = True
+    offscreen: bool = False
+    actions: tuple[str, ...] = ()
+    region: str = ""  # rough position inside the window (top-left, center...)
+    patterns: tuple[str, ...] = ()  # actual UIA patterns reported by the provider
 
 
 # A window is read in ONE cached UI Automation call (only the controls a screen
@@ -659,8 +931,121 @@ class _El(NamedTuple):
 # that isn't found, or a numbered item that moved, triggers a fresh read.
 _CACHE: dict[int, tuple[float, list[_El], list[str], set[str] | None]] = {}
 _TTL_S = 15
-# Name, ControlType, BoundingRectangle, IsOffscreen, IsPassword, LocalizedControlType
-_PROPS = (30005, 30003, 30001, 30022, 30019, 30004)
+# Name, ControlType, BoundingRectangle, IsOffscreen, IsPassword,
+# LocalizedControlType, IsEnabled, AutomationId, plus pattern availability flags.
+_PROPS = (
+    30005,
+    30003,
+    30001,
+    30022,
+    30019,
+    30004,
+    30010,
+    30011,
+    30031,
+    30036,
+    30041,
+    30043,
+    30028,
+    30034,
+)
+
+
+def _cached_flag(e: Any, prop: int, default: bool = False) -> bool:
+    try:
+        getter = getattr(e, "GetCachedPropertyValue", None)
+        if callable(getter):
+            value = getter(prop)
+            if value is not None:
+                return bool(value)
+    except Exception:  # noqa: BLE001 - providers may not expose every pattern
+        pass
+    return default
+
+
+def _relative_region(rect: Any, box: Any) -> str:
+    try:
+        cx, cy = (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2
+        width = max(1.0, float(box.right - box.left))
+        height = max(1.0, float(box.bottom - box.top))
+        hx = (
+            "left"
+            if cx < box.left + width / 3
+            else "right"
+            if cx > box.left + 2 * width / 3
+            else "center"
+        )
+        vy = (
+            "top"
+            if cy < box.top + height / 3
+            else "bottom"
+            if cy > box.top + 2 * height / 3
+            else "middle"
+        )
+        return "center" if (hx, vy) == ("center", "middle") else f"{vy}-{hx}"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _actions_for(e: Any, kind: str, enabled: bool, local: str) -> tuple[str, ...]:
+    if not enabled:
+        return ()
+    clickable = kind in _CLICKABLE or (kind == "GroupControl" and local)
+    acts: list[str] = []
+    if clickable or _cached_flag(
+        e, 30031, kind in {"ButtonControl", "HyperlinkControl"}
+    ):
+        acts.append("click")
+    if kind in {"EditControl", "DocumentControl", "ComboBoxControl"} or _cached_flag(
+        e, 30043, False
+    ):
+        acts.extend(["type", "set_value"])
+    if _cached_flag(e, 30041, kind in {"CheckBoxControl", "RadioButtonControl"}):
+        acts.append("toggle")
+    if _cached_flag(
+        e, 30036, kind in {"TabItemControl", "ListItemControl", "RadioButtonControl"}
+    ):
+        acts.append("select")
+    if _cached_flag(e, 30028, False) or kind in {"MenuItemControl", "ComboBoxControl"}:
+        acts.append("expand")
+    return tuple(dict.fromkeys(acts))
+
+
+_PATTERN_PROPS = (
+    (30031, "invoke"),
+    (30043, "value"),
+    (30036, "select"),
+    (30041, "toggle"),
+    (30028, "expand_collapse"),
+    (30034, "scroll"),
+)
+
+
+def _patterns_for(e: Any) -> tuple[str, ...]:
+    """Actual pattern availability flags from the provider (not type guesses)."""
+    return tuple(name for prop, name in _PATTERN_PROPS if _cached_flag(e, prop, False))
+
+
+def _element_id(e: Any, kind: str, name: str, rect: Any) -> str:
+    auto_id = str(getattr(e, "CachedAutomationId", "") or "")
+    runtime = ""
+    try:
+        getter = getattr(e, "GetCachedPropertyValue", None)
+        if callable(getter):
+            value = getter(30000)  # RuntimeIdProperty
+            if value is not None:
+                runtime = str(value)
+    except Exception:  # noqa: BLE001
+        pass
+    raw = runtime or "|".join(
+        (
+            auto_id,
+            kind,
+            name,
+            str((rect.left, rect.top, rect.right, rect.bottom)),
+        )
+    )
+    return "el-" + hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]:
@@ -691,6 +1076,7 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
     texts: list[str] = []
     dialogs: set[str] | None = set()
     visited = 0
+    seen_ids: dict[str, int] = {}
     try:  # a window closing mid-read raises a COM error: keep what was read
         stack = [(win.Element.BuildUpdatedCache(req), False, 0)]
         while stack and len(els) + len(web) < 400:
@@ -706,13 +1092,14 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             )
             in_page = in_page or (kind == "DocumentControl" and on_screen)
             name, local = e.CachedName or "", e.CachedLocalizedControlType or ""
-            if depth == 1 and kind == "WindowControl":
+            if depth and on_screen and kind == "WindowControl":
                 dialogs.add(name)
             text = name.strip()
             if (
                 visited <= 401
                 and depth <= 15
                 and len(texts) < 25
+                and on_screen
                 and kind == "TextControl"
                 and not e.CachedIsPassword
                 and len(text) <= 120
@@ -737,16 +1124,34 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
                 and (kind in _CLICKABLE or heading or name != e.CachedName)
                 and not (browser and kind == "DocumentControl")
             ):
+                el_type = "Heading" if heading else kind.removesuffix("Control")
+                raw_eid = _element_id(e, kind, name, r)
+                count = seen_ids.get(raw_eid, 0) + 1
+                seen_ids[raw_eid] = count
+                eid = raw_eid if count == 1 else f"{raw_eid}-{count}"
+                is_enabled = bool(getattr(e, "CachedIsEnabled", True))
+                is_offscreen = bool(getattr(e, "CachedIsOffscreen", False))
                 el = _El(
                     name,
-                    "Heading" if heading else kind.removesuffix("Control"),
+                    el_type,
                     (r.left + r.right) // 2,
                     (r.top + r.bottom) // 2,
                     kind == "EditControl" and bool(e.CachedIsPassword),
                     r.right - r.left,
                     r.bottom - r.top,
+                    eid,
+                    is_enabled,
+                    is_offscreen or not on_screen,
+                    _actions_for(e, kind, is_enabled, local),
+                    _relative_region(r, box),
+                    _patterns_for(e),
                 )
-                if not name or not (into and into[-1].name == name):
+                if not name or not (
+                    into
+                    and into[-1].name == name
+                    and into[-1].x == el.x
+                    and into[-1].y == el.y
+                ):
                     into.append(el)
                 elif (
                     not heading
@@ -782,9 +1187,9 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
     # desktop_elements has just refreshed this window's cached UIA tree. Read
     # its visible labels from that same pass instead of a second COM tree walk.
     hit = _CACHE.get(win.NativeWindowHandle)
-    if hit and time.monotonic() - hit[0] < 2 and hit[2]:
+    if hit and time.monotonic() - hit[0] < 2 and (hit[2] or hit[3] is not None):
         return hit[2][:limit]
-    # Some UIA providers omit text in the cached tree; keep the existing fallback.
+    # Only retry incomplete observations. A complete empty tree is valid.
     out: list[str] = []
     for n, (c, _depth) in enumerate(auto.WalkControl(win, maxDepth=15)):
         if n > 400 or len(out) >= limit:
@@ -792,6 +1197,8 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
         name = (c.Name or "").strip()
         if (
             c.ControlTypeName == "TextControl"
+            and not getattr(c, "IsOffscreen", False)
+            and not getattr(c, "IsPassword", False)
             and len(name) <= 120
             and any(ch.isalnum() for ch in name)  # not an icon glyph
             and name not in out
@@ -802,6 +1209,16 @@ def _texts(win: Any, limit: int = 15, browser: bool = False) -> list[str]:
 
 def _elements(win: Any, limit: int = 120) -> list[_El]:
     return _snapshot(win, fresh=True)[:limit]
+
+
+def _invalidate(win: Any | int | None = None) -> None:
+    """Drop cached UIA observations after a state-changing action."""
+    if win is None:
+        _CACHE.clear()
+        return
+    hwnd = win if isinstance(win, int) else getattr(win, "NativeWindowHandle", None)
+    if hwnd:
+        _CACHE.pop(int(hwnd), None)
 
 
 # What desktop_elements last showed the model per window: "#12" means this list.
@@ -817,22 +1234,51 @@ def _numbered(win: Any, n: Any) -> tuple[_El | None, str]:
             f"There is no item #{n}. Call desktop_elements to see the numbered list.",
         )
     was = shown[n - 1]
-    now = next(
-        (
-            e
-            for e in _snapshot(win, fresh=True)
-            if (e.name, e.type) == (was.name, was.type)
-            and abs(e.x - was.x) <= 12
-            and abs(e.y - was.y) <= 12
-        ),
-        None,
-    )
-    if now is None:
+    current = _snapshot(win, fresh=True)
+    if was.eid:
+        matches = [e for e in current if e.eid == was.eid]
+    else:
+        matches = [e for e in current if (e.name, e.type) == (was.name, was.type)]
+    matches = [
+        e
+        for e in matches
+        if abs(e.x - was.x) <= 12 and abs(e.y - was.y) <= 12
+    ]
+    if len(matches) != 1:
         return None, (
             f"#{n} “{was.name}” is no longer there: the page changed. "
             "Call desktop_elements again and use the new numbers."
         )
-    return now, ""
+    return matches[0], ""
+
+
+def _el_by_id(win: Any, eid: str) -> tuple[_El | None, str]:
+    """Resolve a stable element id against a fresh observation."""
+    edge = str(eid or "").strip()
+    if not edge:
+        return None, "No element id was given."
+    matches = [e for e in _snapshot(win, fresh=True) if e.eid == edge]
+    if not matches:
+        return None, (
+            f"Element {edge} is stale: it is no longer on screen. "
+            "Call desktop_elements again."
+        )
+    if len(matches) > 1:
+        return None, f"Element {edge} is ambiguous on the current screen. Use the number instead."
+    return matches[0], ""
+
+
+_CLOUD_POINT_ENV = "IGRIS_SCREEN_CLOUD_VISION"
+
+
+def _point_cloud_enabled() -> bool:
+    """Explicit opt-in only: screen pictures stay local by default."""
+    return os.environ.get(_CLOUD_POINT_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 _POINT = (
@@ -841,11 +1287,14 @@ _POINT = (
 )
 
 
-def _locate(win: Any, target: str) -> _El | None:
+def _locate(win: Any, target: str, allow_cloud: bool | None = None) -> _El | None:
     """Screen point of a described target, by sight. Free vision models can't place
     pixels (1-3 of 12 hits) but can read a number: so every clickable control Windows
     knows, named or not, gets a numbered tag on the screenshot ("set of marks") and the
-    model names the tag. Only this window's picture is sent, never logged."""
+    model names the tag. Local-only unless IGRIS_SCREEN_CLOUD_VISION explicitly opts in;
+    only this window's picture is used, never logged."""
+    if allow_cloud is None:
+        allow_cloud = _point_cloud_enabled()
     import base64
     import io
 
@@ -886,13 +1335,17 @@ def _locate(win: Any, target: str) -> _El | None:
     img.save(buf, "JPEG", quality=85)
     if _input_blocked(win.NativeWindowHandle):
         return None
-    said = vision_mode.look(
-        base64.b64encode(buf.getvalue()).decode(),
-        target,
-        prompt=_POINT.format(t=target),
-        local=False,
-        prefer="nano-omni",  # read the right tag 9/12 on real pages; Super VL 3/12
-    )
+    try:
+        said = vision_mode.look(
+            base64.b64encode(buf.getvalue()).decode(),
+            target,
+            prompt=_POINT.format(t=target),
+            local=True,
+            prefer="nano-omni",
+            allow_cloud=bool(allow_cloud),
+        )
+    except Exception:  # noqa: BLE001 - local model absent/unavailable: fail closed
+        said = ""
     m = re.search(r"\d+", said or "")
     if not m or not 1 <= int(m[0]) <= len(marks):
         return None
@@ -908,7 +1361,14 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         return "A password field is on screen, so I won't send a picture of it. Click it yourself."
     hit = _locate(win, target)
     if hit is None:
-        return f"I looked but couldn't see “{target}” in {win.Name}."
+        extra = (
+            ""
+            if _point_cloud_enabled()
+            else f" Cloud screen vision is off; set {_CLOUD_POINT_ENV}=1 to opt in."
+        )
+        return f"I looked locally but couldn't see “{target}” in {win.Name}.{extra}"
+    if not hit.enabled:
+        return f"“{hit.name or target}” is disabled, so I won't click it."
     payload = {
         "name": target,
         "app": app,
@@ -916,6 +1376,8 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         "target_name": hit.name,
         "target_type": hit.type,
         "target_password": hit.password,
+        "target_enabled": hit.enabled,
+        "target_eid": hit.eid,
         "hwnd": win.NativeWindowHandle,
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
@@ -931,13 +1393,36 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
 
 
 def _dialogs(win: Any) -> set[str]:
-    """Names of the windows open over *win* (a file picker, a prompt)."""
+    """Names of the dialogs/popups open over *win* (file picker, menu, prompt)."""
+    names: set[str] = set()
     try:
-        return {
+        names = {
             c.Name for c in win.GetChildren() if c.ControlTypeName == "WindowControl"
         }
     except Exception:  # noqa: BLE001 - the window is closing
-        return set()
+        names = set()
+    hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+    if hwnd:
+        try:
+
+            @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+            def each(other: int, _lp: int) -> bool:
+                if other == hwnd or not _user32.IsWindowVisible(other):
+                    return True
+                if _user32.GetWindow(other, 4) != hwnd:  # GW_OWNER
+                    return True
+                n = _user32.GetWindowTextLengthW(other)
+                if n:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    _user32.GetWindowTextW(other, buf, n + 1)
+                    if buf.value and buf.value != "Igris":
+                        names.add(buf.value)
+                return True
+
+            _user32.EnumWindows(each, 0)
+        except Exception:  # noqa: BLE001 - best-effort popup scan
+            pass
+    return names
 
 
 def _visible_dialogs(win: Any) -> set[str]:
@@ -963,24 +1448,74 @@ _SETTLE_STABLE_S = 0.16  # controls unchanged this long = settled
 _SETTLE_MAX_S = 1.2
 
 
-def _focused_info() -> dict[str, Any]:
-    """The focused control's name/type and value (never a password value)."""
+def _focused_info(hwnd: int | None = None) -> dict[str, Any]:
+    """The focused control's name/type/value and context (never a password value)."""
     try:
         import uiautomation as auto
 
         focused = auto.GetFocusedControl()
         if focused is None:
             return {}
-        kind = (focused.ControlTypeName or "").removesuffix("Control")
+        if hwnd is not None:
+            try:
+                fh = int(getattr(focused, "NativeWindowHandle", 0) or 0)
+                if fh:
+                    root = int(_user32.GetAncestor(fh, 2) or fh)  # GA_ROOT
+                    target_root = int(_user32.GetAncestor(int(hwnd), 2) or int(hwnd))
+                    if root not in {int(hwnd), target_root}:
+                        return {}  # focus belongs to another window, not our target
+            except Exception:  # noqa: BLE001 - fail closed on identity doubt
+                return {}
+        full_kind = focused.ControlTypeName or ""
+        kind = full_kind.removesuffix("Control")
         name = (focused.Name or "").strip()[:80]
         info: dict[str, Any] = {}
         if kind:
             info["type"] = kind
-        if name:
-            info["name"] = name
         if getattr(focused, "IsPassword", False):
             info["password"] = True
             return info
+        if name:
+            info["name"] = name
+        enabled = bool(getattr(focused, "IsEnabled", True))
+        info["enabled"] = enabled
+        actions: list[str] = []
+        if enabled:
+            if full_kind in _CLICKABLE:
+                actions.append("click")
+            if kind in {"Edit", "Document", "ComboBox"}:
+                actions.extend(["type", "set_value"])
+            if kind in {"CheckBox", "RadioButton"}:
+                actions.append("toggle")
+            if kind in {"TabItem", "ListItem", "RadioButton"}:
+                actions.append("select")
+            if kind in {"MenuItem", "ComboBox"}:
+                actions.append("expand")
+        if actions:
+            info["actions"] = list(dict.fromkeys(actions))
+        rect = getattr(focused, "BoundingRectangle", None)
+        if rect is not None:
+            try:
+                info["bounds"] = [rect.left, rect.top, rect.right, rect.bottom]
+                box = rect
+                if hwnd is not None:
+                    try:
+                        box = auto.ControlFromHandle(int(hwnd)).BoundingRectangle
+                    except Exception:  # noqa: BLE001
+                        box = rect
+                if region := _relative_region(rect, box):
+                    info["region"] = region
+                identity = "|".join(
+                    (
+                        str(getattr(focused, "AutomationId", "") or ""),
+                        full_kind,
+                        name,
+                        str((rect.left, rect.top, rect.right, rect.bottom)),
+                    )
+                )
+                info["id"] = "el-" + hashlib.sha1(identity.encode()).hexdigest()[:12]
+            except Exception:  # noqa: BLE001
+                pass
         try:
             pattern = (
                 focused.GetValuePattern()
@@ -995,6 +1530,15 @@ def _focused_info() -> dict[str, Any]:
         return info
     except Exception:  # noqa: BLE001 - focused control can vanish mid-read
         return {}
+
+
+def _focused_for_window(win: Any) -> dict[str, Any]:
+    """Call _focused_info with the target identity, staying test-stub friendly."""
+    hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+    try:
+        return _focused_info(hwnd or None)
+    except TypeError:  # legacy/monkeypatched zero-arg form
+        return _focused_info()
 
 
 def _settle_window(app: str, win: Any) -> tuple[Any, list[_El] | None]:
@@ -1019,7 +1563,10 @@ def _settle_window(app: str, win: Any) -> tuple[Any, list[_El] | None]:
             snap = _snapshot(current, fresh=True)
             sig = (
                 current.NativeWindowHandle,
-                [(e.name, e.type, e.x, e.y) for e in snap],
+                [
+                    (e.eid, e.name, e.type, e.x, e.y, e.enabled, e.actions)
+                    for e in snap
+                ],
             )
             last_els = snap
         except Exception:  # noqa: BLE001 - window closing
@@ -1057,17 +1604,15 @@ _TYPE_RANK = {
 }
 
 
-def _find(win: Any, name: str) -> _El | None:
-    """Find an item by visible name from a fresh read (never a stale cache).
-
-    Exact names win; then the tightest partial match, with action controls
-    preferred over text fields/containers/headings when duplicate names exist."""
+def _find_checked(win: Any, name: str) -> tuple[_El | None, str]:
+    """Find an item by name from a fresh read, explaining ambiguity when present."""
     want = _norm_label(name)
     if not want:
-        return None
+        return None, ""
     best_key: tuple[int, int, int, int] | None = None
     best: _El | None = None
-    for index, el in enumerate(_snapshot(win, fresh=True)):
+    tied = False
+    for el in _snapshot(win, fresh=True):
         label = _norm_label(el.name)
         if not label:
             continue
@@ -1079,10 +1624,37 @@ def _find(win: Any, name: str) -> _El | None:
             tier = 2
         else:
             continue
-        key = (tier, _TYPE_RANK.get(el.type, 20), len(label), index)
+        key = (
+            tier,
+            _TYPE_RANK.get(el.type, 20),
+            0 if el.enabled else 1,
+            len(label),
+        )
         if best_key is None or key < best_key:
-            best_key, best = key, el
-    return best
+            best_key, best, tied = key, el, False
+        elif key == best_key:
+            best, tied = None, True
+    if best is None and tied:
+        return (
+            None,
+            f"Multiple controls match “{name}”. Use its number or element id from desktop_elements.",
+        )
+    return best, ""
+
+
+def _find(win: Any, name: str) -> _El | None:
+    """Find an item by visible name from a fresh read (never a stale cache).
+
+    Exact names win; then the tightest partial match, with action controls
+    preferred over text fields/containers/headings when duplicate names exist."""
+    return _find_checked(win, name)[0]
+
+
+def _structure_sig(els: list[_El]) -> tuple[Any, ...]:
+    """Structural screen signature for before/after change recognition."""
+    return tuple(
+        (e.eid or "", e.name, e.type, e.x, e.y, e.enabled, e.password) for e in els
+    )
 
 
 def _target_at(target: _El) -> bool:
@@ -1104,6 +1676,7 @@ def _target_at(target: _El) -> bool:
                     abs((rect.left + rect.right) // 2 - target.x) <= 12
                     and abs((rect.top + rect.bottom) // 2 - target.y) <= 12
                     and (kind != "Edit" or bool(ctrl.IsPassword) == target.password)
+                    and (not target.enabled or bool(getattr(ctrl, "IsEnabled", True)))
                 ):
                     return True
             ctrl = ctrl.GetParentControl()
@@ -1112,7 +1685,972 @@ def _target_at(target: _El) -> bool:
     return False
 
 
+# -- background mode (UI Automation patterns only, no input injection) -------------
+
+
+_PATTERN_IDS = {
+    "invoke": 10000,
+    "value": 10002,
+    "expand_collapse": 10005,
+    "scroll": 10004,
+    "select": 10010,
+    "toggle": 10015,
+}
+_BACKGROUND_PATTERN_HINTS = (
+    "Would you like me to switch to visible Talon mode? "
+    "Say 'use visible mode' to switch, then repeat the request."
+)
+
+
+# Providers below activate/raise their app window when semantic patterns run.
+# Background Mode refuses them before execution instead of stealing foreground.
+_FOCUS_ACTIVATING_APPS = {
+    "excel.exe",
+    "winword.exe",
+    "powerpnt.exe",
+    "outlook.exe",
+    "onenote.exe",
+    "msedge.exe",
+    "chrome.exe",
+    "brave.exe",
+    "firefox.exe",
+    "opera.exe",
+    "vivaldi.exe",
+}
+
+
+def _background_exe(win: Any) -> str:
+    try:
+        hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+        pid = _window_pid(hwnd)
+        return psutil.Process(pid).name().lower() if pid > 0 else ""
+    except Exception:  # noqa: BLE001 - unknown/synthetic window
+        return ""
+
+
+def _foreground_window() -> int:
+    try:
+        return int(_user32.GetForegroundWindow() or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+# Background mutations are allowlisted by qualified app + operation. Unknown
+# providers must not be called even once: a pattern may steal focus before any
+# post-action check can observe it.
+_BACKGROUND_MUTATION_RULES: dict[str, frozenset[str]] = {
+    "notepad": frozenset({"type", "scroll"}),
+    "calculator": frozenset({"click"}),
+}
+_BACKGROUND_TEXT_LIMIT = 2000
+
+
+def _background_qualified_app(win: Any) -> str:
+    exe = _background_exe(win)
+    if exe == "notepad.exe":
+        return "notepad"
+    if exe in {"calculatorapp.exe", "calculator.exe"}:
+        return "calculator"
+    if exe == "applicationframehost.exe":
+        title = str(getattr(win, "Name", "") or "").strip().casefold()
+        if title == "calculator":
+            return "calculator"
+    return ""
+
+
+def _background_focus_guard(win: Any, before: int | None = None) -> str:
+    """Preflight known focus-stealing providers and verify focus didn't change."""
+    if before is None:
+        exe = _background_exe(win)
+        if exe in _FOCUS_ACTIVATING_APPS:
+            return (
+                f"{exe} activates its window when UI Automation patterns run, so "
+                "Background Mode won't use those patterns without foreground focus. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return ""
+    if not before:
+        return (
+            "Background Mode stopped: I couldn't verify which window had foreground "
+            "focus before the background action, so I won't run it. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    after = _foreground_window()
+    if not after:
+        return (
+            "Background Mode stopped: I couldn't verify the foreground window after "
+            "the background action, so I won't continue. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    if after != before:
+        return (
+            f"Background Mode stopped: {getattr(win, 'Name', 'the app')} took "
+            "foreground focus while the UI Automation pattern ran, so I won't "
+            "continue as a background action. " + _BACKGROUND_PATTERN_HINTS
+        )
+    return ""
+
+
+def _background_mutation_guard(win: Any, operation: str) -> tuple[int, str]:
+    """Allow only qualified background mutations and require foreground identity."""
+    if refusal := _background_focus_guard(win):
+        return 0, refusal
+    app = _background_qualified_app(win)
+    allowed = _BACKGROUND_MUTATION_RULES.get(app, frozenset())
+    if operation not in allowed:
+        exe = _background_exe(win) or "this app"
+        if app:
+            return 0, (
+                f"Background Mode doesn't support background {operation} in {app}; "
+                "only qualified background actions are allowed. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return 0, (
+            f"Background Mode doesn't support background {operation} in {exe}; "
+            "this app isn't qualified for background changes without foreground "
+            "focus. " + _BACKGROUND_PATTERN_HINTS
+        )
+    before = _foreground_window()
+    if not before:
+        return 0, (
+            "Background Mode stopped: I couldn't verify the foreground window "
+            "before the background action, so I won't change anything. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    return before, ""
+
+
+def _background_cancel() -> str:
+    from igris.server import pilot_mode
+
+    return pilot_mode.input_cancel_reason()
+
+
+def _background_candidates(app: str) -> list[int]:
+    """Visible, non-minimised windows belonging to *app* (no focus/launch)."""
+    want = (app or "").strip()
+    if not want or want.casefold() in {"active", "current", "this"}:
+        return []
+    out: list[int] = []
+    seen: set[int] = set()
+    for hwnd in window_handles_for_app(want):
+        h = int(hwnd)
+        if h in seen:
+            continue
+        seen.add(h)
+        try:
+            if (
+                _user32.IsWindow(h)
+                and _user32.IsWindowVisible(h)
+                and not _user32.IsIconic(h)
+            ):
+                out.append(h)
+        except Exception:  # noqa: BLE001 - closed mid-enumeration
+            continue
+    return out
+
+
+def _background_window(app: str) -> tuple[Any | None, str]:
+    """Resolve a bound token or a unique named window without taking focus."""
+    import uiautomation as auto
+
+    text = str(app or "").strip()
+    if text.startswith(_TARGET_PREFIX):
+        if problem := _target_problem(text):
+            return None, problem
+        try:
+            hwnd = int(_TARGETS[text]["hwnd"])
+            win = auto.ControlFromHandle(hwnd)
+            if win is not None and int(win.NativeWindowHandle) == hwnd:
+                return win, ""
+        except Exception:  # noqa: BLE001 - treated as gone
+            pass
+        return None, "The background window disappeared, so I stopped."
+    if not text or text.casefold() in {"active", "current", "this"}:
+        return (
+            None,
+            "Background Mode needs a specific app name and never uses the active window.",
+        )
+    handles = _background_candidates(text)
+    if not handles:
+        return (
+            None,
+            f"I couldn't find one visible running window for {text}. "
+            "Background Mode does not launch apps or take focus.",
+        )
+    if len(handles) > 1:
+        return (
+            None,
+            f"I found {len(handles)} visible windows for {text}. Background Mode needs "
+            "one specific window; close the extra windows or use visible Talon mode.",
+        )
+    win = auto.ControlFromHandle(handles[0])
+    if win is None or int(win.NativeWindowHandle) != handles[0]:
+        return None, "The background window disappeared, so I stopped."
+    return win, ""
+
+
+def _live_controls(win: Any):
+    """Yield live UIA Control wrappers under *win* (same UIA tree, fresh)."""
+    import uiautomation as auto
+
+    try:
+        items = auto.WalkControl(win, maxDepth=15)
+    except Exception:  # noqa: BLE001 - closed window
+        return
+    for item in items:
+        yield item[0] if isinstance(item, tuple) else item
+
+
+def _live_matches(c: Any, target: _El) -> bool:
+    try:
+        kind = (getattr(c, "ControlTypeName", "") or "").removesuffix("Control")
+        expected_kind = "Text" if target.type == "Heading" else target.type
+        if kind != expected_kind:
+            return False
+        name = (getattr(c, "Name", "") or "").strip()
+        if _norm_label(name) != _norm_label(target.name):
+            return False
+        r = getattr(c, "BoundingRectangle", None)
+        if r is None:
+            return False
+        cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        if abs(cx - target.x) > 12 or abs(cy - target.y) > 12:
+            return False
+        if expected_kind == "Edit" and bool(getattr(c, "IsPassword", False)) != target.password:
+            return False
+        return True
+    except Exception:  # noqa: BLE001 - provider node vanished
+        return False
+
+
+def _find_live_control(win: Any, target: _El) -> Any | None:
+    for c in _live_controls(win):
+        if _live_matches(c, target):
+            return c
+    return None
+
+
+def _live_pattern(control: Any, name: str) -> Any | None:
+    import uiautomation as auto
+
+    pid = _PATTERN_IDS.get(name)
+    if pid is None:
+        return None
+    getter = getattr(control, "GetPattern", None)
+    if callable(getter):
+        try:
+            pattern = getter(pid)
+            if pattern is not None:
+                return pattern
+        except Exception:  # noqa: BLE001 - unsupported/broken provider
+            return None
+    raw = getattr(control, "Element", control)
+    getter = getattr(raw, "GetCurrentPattern", None) or getattr(raw, "GetPattern", None)
+    if not callable(getter):
+        return None
+    try:
+        raw_pattern = getter(pid)
+        if raw_pattern is None:
+            return None
+        create = getattr(auto, "CreatePattern", None)
+        return create(pid, raw_pattern) if callable(create) else raw_pattern
+    except Exception:  # noqa: BLE001 - provider doesn't support the pattern
+        return None
+
+
+def _pattern_ok(result: Any) -> bool:
+    if isinstance(result, bool):
+        return result
+    if result is None:
+        return False
+    try:
+        return int(result) == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _background_control(control: Any, target: _El) -> tuple[Any | None, str]:
+    if target is None:
+        return None, "I couldn't find that control in the background window."
+    if not target.enabled:
+        return None, f"“{target.name}” is disabled, so I won't operate on it."
+    if target.password:
+        return None, "That's a password field, so I won't operate on it. Please do that yourself."
+    if control is None:
+        return None, "The background control changed or is no longer there, so I stopped."
+    if getattr(control, "IsEnabled", True) is False:
+        return None, f"“{target.name}” is disabled, so I won't operate on it."
+    if target.password or getattr(control, "IsPassword", False):
+        return None, "That's a password field, so I won't operate on it. Please do that yourself."
+    return control, ""
+
+
+def _background_resolve(win: Any, args: dict[str, Any]) -> tuple[_El | None, str]:
+    if args.get("id") is not None:
+        return _numbered(win, args["id"])
+    if args.get("element_id"):
+        return _el_by_id(win, str(args["element_id"]))
+    name = str(args.get("name") or args.get("field") or "").strip()
+    if name:
+        return _find_checked(win, name)
+    return None, ""
+
+
+def _background_values(win: Any, shown: list[_El]) -> dict[int, str]:
+    """Current ValuePattern values for non-password fields in a background read."""
+    needed = [
+        (i, e)
+        for i, e in enumerate(shown, 1)
+        if "value" in e.patterns and not e.password and e.enabled
+    ]
+    if not needed:
+        return {}
+    live = list(_live_controls(win))
+    values: dict[int, str] = {}
+    for i, target in needed:
+        control = next((c for c in live if _live_matches(c, target)), None)
+        if control is None or getattr(control, "IsPassword", False):
+            continue
+        pattern = _live_pattern(control, "value")
+        if pattern is None:
+            continue
+        try:
+            value = getattr(pattern, "Value", None)
+        except Exception:  # noqa: BLE001
+            value = None
+        if isinstance(value, str) and value:
+            values[i] = value
+    return values
+
+
+def _background_elements(win: Any, app: str, args: dict[str, Any]) -> dict[str, Any] | str:
+    rich = bool(args.get("rich"))
+    settled = None
+    if args.get("settle"):
+        win, settled = _settle_window(app, win)
+    if app.startswith(_TARGET_PREFIX):
+        if problem := _target_problem(app):
+            return problem
+    else:
+        handles = _background_candidates(app)
+        if handles != [int(win.NativeWindowHandle)]:
+            return "The background window changed, so I stopped."
+    shown = _SHOWN[int(win.NativeWindowHandle)] = (
+        settled[:120] if settled is not None else _elements(win)
+    )
+    items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
+    token = _register_window_token(win)
+    values = _background_values(win, shown)
+    page: dict[str, Any] = {
+        "window": win.Name,
+        "elements": items,
+        "background": True,
+    }
+    if token:
+        page["target"] = token
+    if rich:
+        disabled = [
+            f"#{i} {e.type} {e.name[:60]}"
+            for i, e in enumerate(shown, 1)
+            if not e.enabled
+        ]
+        if disabled:
+            page["disabled"] = disabled
+        details = []
+        for i, e in enumerate(shown, 1):
+            bits = [f"{i}:"]
+            if e.eid:
+                bits.append(e.eid)
+            if e.region:
+                bits.append(e.region)
+            bits.append("patterns=" + (",".join(e.patterns) if e.patterns else "none"))
+            if not e.enabled:
+                bits.append("disabled")
+            if e.offscreen:
+                bits.append("offscreen")
+            if i in values:
+                bits.append("value=" + json.dumps(values[i][:500]))
+            details.append(" ".join(bits))
+        if details:
+            page["details"] = details
+        if dialogs := sorted(_visible_dialogs(win)):
+            page["dialogs"] = dialogs
+    if texts := _texts(win, limit=25 if rich else 15, browser=rich):
+        page["text"] = texts
+    return {"page": page}
+
+
+def _background_click(
+    win: Any, app: str, args: dict[str, Any], confirmed: bool = False
+) -> Any:
+    if reason := _background_cancel():
+        return reason
+    target, why = _background_resolve(win, args)
+    if target is None:
+        if why:
+            return why
+        wanted = str(args.get("name") or "").strip()
+        if wanted:
+            return (
+                f"I couldn't find a background-accessible control named “{wanted}” in "
+                f"{win.Name}. Background Mode can't use the mouse or act on "
+                "custom-rendered controls that UI Automation doesn't expose. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+        return f"Name a control to click in the background window. {_BACKGROUND_PATTERN_HINTS}"
+    if args.get("double") or args.get("right"):
+        return (
+            "Background Mode only supports semantic single clicks, not right-click or "
+            "double-click. " + _BACKGROUND_PATTERN_HINTS
+        )
+    control = _find_live_control(win, target)
+    control, why = _background_control(control, target)
+    if control is None:
+        return why
+    _fg_before, refusal = _background_mutation_guard(win, "click")
+    if refusal:
+        return refusal
+    if not confirmed and target.type not in _TEXT_BOXES and _RISKY.search(
+        target.name or str(args.get("name") or "")
+    ):
+        payload = {
+            "background": True,
+            "app": app,
+            "id": args.get("id"),
+            "element_id": target.eid or str(args.get("element_id") or ""),
+            "name": target.name,
+            "double": False,
+            "right": False,
+        }
+        return {
+            "confirm": f"I'm about to click “{target.name}” in {win.Name} in the background. "
+            "That may delete, send, buy, install or change something. Say yes to click it, or cancel.",
+            "action": "click",
+            "args": payload,
+        }
+    preferred = (
+        ["toggle", "invoke", "select"]
+        if target.type == "CheckBox"
+        else ["select", "toggle", "invoke"]
+        if target.type in {"RadioButton", "TabItem", "ListItem", "TreeItem"}
+        else ["expand_collapse", "invoke", "select", "toggle"]
+        if target.type in {"MenuItem", "ComboBox"}
+        else ["invoke", "select", "toggle", "expand_collapse"]
+    )
+    for name in preferred:
+        pattern = _live_pattern(control, name)
+        if pattern is None:
+            continue
+        fg_before, refusal = _background_mutation_guard(win, "click")
+        if refusal:
+            return refusal
+        try:
+            if name == "invoke":
+                if not callable(getattr(pattern, "Invoke", None)):
+                    continue
+                ok = _pattern_ok(pattern.Invoke())
+                verb = f"Clicked “{target.name}” in {win.Name} in the background using InvokePattern."
+            elif name == "select":
+                if not callable(getattr(pattern, "Select", None)):
+                    continue
+                ok = _pattern_ok(pattern.Select())
+                verb = f"Selected “{target.name}” in {win.Name} in the background using SelectionItemPattern."
+            elif name == "toggle":
+                if not callable(getattr(pattern, "Toggle", None)):
+                    continue
+                ok = _pattern_ok(pattern.Toggle())
+                verb = f"Toggled “{target.name}” in {win.Name} in the background using TogglePattern."
+            else:
+                state = getattr(pattern, "ExpandCollapseState", None)
+                if state in (1, 2):
+                    if not callable(getattr(pattern, "Collapse", None)):
+                        continue
+                    ok = _pattern_ok(pattern.Collapse())
+                    verb = f"Collapsed “{target.name}” in {win.Name} in the background using ExpandCollapsePattern."
+                else:
+                    if not callable(getattr(pattern, "Expand", None)):
+                        continue
+                    ok = _pattern_ok(pattern.Expand())
+                    verb = f"Expanded “{target.name}” in {win.Name} in the background using ExpandCollapsePattern."
+        except Exception:  # noqa: BLE001 - provider raised: try the next safe pattern
+            continue
+        if refusal := _background_focus_guard(win, fg_before):
+            return refusal
+        if ok:
+            if reason := _background_cancel():
+                return reason
+            _invalidate(win)
+            return verb
+    return (
+        f"This control doesn't support background click (no supported Invoke, "
+        f"SelectionItem, Toggle or ExpandCollapse pattern). {_BACKGROUND_PATTERN_HINTS}"
+    )
+
+
+def _norm_text(text: Any) -> str:
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _looks_like_main_text_field(target: _El, win: Any) -> bool:
+    """Only infer a target for text entry when it is clearly the main editor."""
+    if target.type == "Document":
+        return True
+    name = (target.name or "").casefold()
+    if any(
+        word in name
+        for word in ("text editor", "document", "content", "message body")
+    ):
+        return True
+    try:
+        box = win.BoundingRectangle
+        window_area = max(1, (box.right - box.left) * (box.bottom - box.top))
+        return target.w * target.h >= window_area * 0.2
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_BACKGROUND_APPROVAL_TTL_S = 120
+
+
+def _text_fingerprint(text: str) -> str:
+    """Fingerprint normalized text without retaining or logging its contents."""
+    return hashlib.sha256(_norm_text(text).encode("utf-8")).hexdigest()[:32]
+
+
+def _background_window_fingerprint(win: Any) -> str:
+    hwnd = int(getattr(win, "NativeWindowHandle", 0) or 0)
+    if hwnd <= 0:
+        raw = f"instance:{id(win)}"
+    else:
+        pid = _window_pid(hwnd)
+        raw = f"{hwnd}:{pid}:{_process_start(pid)}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _background_control_fingerprint(control: Any, target: _El) -> str:
+    rid: Any = None
+    try:
+        getter = getattr(control, "GetRuntimeId", None)
+        if callable(getter):
+            value = getter()
+            if value:
+                rid = tuple(str(x) for x in value)
+    except Exception:  # noqa: BLE001 - provider identity unavailable
+        rid = None
+    auto_id = ""
+    for attr in ("AutomationId", "CachedAutomationId"):
+        try:
+            value = getattr(control, attr, None)
+        except Exception:  # noqa: BLE001
+            value = None
+        if value:
+            auto_id = str(value)
+            break
+    kind = str(getattr(control, "ControlTypeName", "") or "")
+    name = str(getattr(control, "Name", "") or "")
+    try:
+        r = control.BoundingRectangle
+        rect: Any = [int(r.left), int(r.top), int(r.right), int(r.bottom)]
+    except Exception:  # noqa: BLE001
+        rect = None
+    # Tests/synthetic providers without UIA identity still bind to the exact
+    # object; real UIA controls use their stable runtime/automation identity.
+    instance = "" if (rid or auto_id) else hex(id(control))
+    parts = [
+        rid,
+        auto_id,
+        instance,
+        kind,
+        name,
+        rect,
+        target.eid,
+        target.type,
+        target.name,
+        target.x,
+        target.y,
+        target.password,
+    ]
+    return "ctl-" + hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
+
+
+def _replacement_approval(
+    win: Any, target: _El, control: Any, existing: str
+) -> dict[str, Any]:
+    return {
+        "content": _text_fingerprint(existing),
+        "window": _background_window_fingerprint(win),
+        "control": _background_control_fingerprint(control, target),
+        "at": time.time(),
+    }
+
+
+def _approval_problem(
+    approval: Any,
+    *,
+    existing: str,
+    win: Any,
+    target: _El,
+    control: Any,
+) -> str:
+    if not isinstance(approval, dict):
+        return "rejected"
+    try:
+        at = float(approval.get("at"))
+    except (TypeError, ValueError):
+        return "rejected"
+    now = time.time()
+    if at <= 0 or at > now + 5 or now - at > _BACKGROUND_APPROVAL_TTL_S:
+        return "expired"
+    if approval.get("window") != _background_window_fingerprint(win):
+        return "window"
+    if approval.get("control") != _background_control_fingerprint(control, target):
+        return "control"
+    if approval.get("content") != _text_fingerprint(existing):
+        return "content"
+    return ""
+
+
+def _replacement_confirmation(
+    win: Any,
+    app: str,
+    args: dict[str, Any],
+    target: _El,
+    control: Any,
+    field: str,
+    existing: str,
+    text: str,
+    *,
+    problem: str = "",
+) -> dict[str, Any]:
+    label = target.name or field or win.Name
+    payload: dict[str, Any] = {
+        "background": True,
+        "app": app,
+        "text": text,
+        "replace": True,
+        "approval": _replacement_approval(win, target, control, existing),
+    }
+    if args.get("id") is not None:
+        payload["id"] = args["id"]
+    if args.get("element_id"):
+        payload["element_id"] = str(args["element_id"])
+    if field:
+        payload["field"] = field
+    elif target.eid:
+        payload["element_id"] = target.eid
+    elif target.name:
+        payload["field"] = target.name
+    reason = {
+        "content": (
+            "The field contents changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "window": (
+            "The target window changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "control": (
+            "The target control changed after the replacement approval was "
+            "requested, so the old approval was invalidated. "
+        ),
+        "expired": (
+            "The earlier replacement approval expired, so I need fresh confirmation. "
+        ),
+        "rejected": (
+            "The earlier replacement approval was invalid or rejected, so I need "
+            "fresh confirmation. "
+        ),
+    }.get(problem, "")
+    return {
+        "confirm": (
+            f"{reason}“{label}” already contains text in {win.Name}. Say yes to "
+            "replace its current contents in the background, or cancel; otherwise "
+            "use visible Talon mode."
+            if _norm_text(existing) != ""
+            else f"{reason}“{label}” is now empty in {win.Name}. Say yes to enter "
+            "the text in the background, or cancel; otherwise use visible Talon mode."
+        ),
+        "action": "type",
+        "args": payload,
+    }
+
+
+def _background_type(
+    win: Any, app: str, args: dict[str, Any], confirmed: bool = False
+) -> Any:
+    if reason := _background_cancel():
+        return reason
+    raw_text = args.get("text", "")
+    text = "" if raw_text is None else str(raw_text)
+    if len(text) > _BACKGROUND_TEXT_LIMIT:
+        return (
+            f"That text is {len(text)} characters; background text entry is limited "
+            f"to {_BACKGROUND_TEXT_LIMIT} characters and I won't truncate it. Split "
+            "the text or use visible Talon mode. " + _BACKGROUND_PATTERN_HINTS
+        )
+    field = str(args.get("field") or args.get("name") or "").strip()
+    if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+        return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
+    target, why = _background_resolve(win, args)
+    if (
+        target is None
+        and not why
+        and not field
+        and args.get("id") is None
+        and not args.get("element_id")
+    ):
+        snapshot = _snapshot(win, fresh=True)
+        candidates = [
+            e for e in snapshot if e.enabled and not e.password and "value" in e.patterns
+        ]
+        if len(candidates) == 1 and _looks_like_main_text_field(candidates[0], win):
+            target = candidates[0]
+        elif len(candidates) == 1:
+            return (
+                "Name the field to type into in the background; I won't guess a "
+                "toolbar or browser field. " + _BACKGROUND_PATTERN_HINTS
+            )
+        elif not candidates:
+            return (
+                "This window has no writable field with a ValuePattern, so I can't enter "
+                "text in the background. " + _BACKGROUND_PATTERN_HINTS
+            )
+        else:
+            return (
+                "More than one writable field is available in the background window; "
+                "tell me which field by number, element id, or name."
+            )
+    elif target is None:
+        if why:
+            return why
+        return (
+            f"I couldn't find a field called {field} in {win.Name}. Background Mode "
+            "can't use the mouse or act on controls that UI Automation doesn't expose. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    if target is None:
+        if why:
+            return why
+        return f"I couldn't find a field called {field} in {win.Name}."
+    if target.password or re.search(
+        r"pass(word|code)|\bpin\b|otp|cvv|card number", target.name or "", re.I
+    ):
+        return "That's a password field, so I won't type into it. Please type it yourself."
+    if not target.enabled:
+        return f"“{target.name or field}” is disabled, so I won't type into it."
+    control = _find_live_control(win, target)
+    control, why = _background_control(control, target)
+    if control is None:
+        return why
+    _fg_before, refusal = _background_mutation_guard(win, "type")
+    if refusal:
+        return refusal
+    pattern = _live_pattern(control, "value")
+    if pattern is None:
+        return (
+            "This control doesn't support background text entry (ValuePattern is "
+            "unavailable). " + _BACKGROUND_PATTERN_HINTS
+        )
+    try:
+        if bool(getattr(pattern, "IsReadOnly", False)):
+            return (
+                f"“{target.name or field}” is read-only, so I can't change it in the "
+                "background. " + _BACKGROUND_PATTERN_HINTS
+            )
+    except Exception:  # noqa: BLE001 - SetValue will fail closed if unsupported
+        pass
+    label = target.name or field or win.Name
+    try:
+        existing = getattr(pattern, "Value", None)
+    except Exception:  # noqa: BLE001 - cannot establish existing content safely
+        existing = None
+    if not isinstance(existing, str):
+        return (
+            f"I couldn't read the existing content of {label} safely, so I won't "
+            "change it in the background. " + _BACKGROUND_PATTERN_HINTS
+        )
+    replace = args.get("replace") is True
+    has_existing = _norm_text(existing) != ""
+    if not confirmed:
+        if has_existing:
+            if not replace:
+                return (
+                    f"“{label}” already contains text in {win.Name}. I won't overwrite "
+                    "existing content without explicit replacement intent; ask me to "
+                    "replace it, or use visible Talon mode. "
+                    + _BACKGROUND_PATTERN_HINTS
+                )
+            return _replacement_confirmation(
+                win, app, args, target, control, field, existing, text
+            )
+    else:
+        if replace:
+            problem = _approval_problem(
+                args.get("approval"),
+                existing=existing,
+                win=win,
+                target=target,
+                control=control,
+            )
+            if problem:
+                return _replacement_confirmation(
+                    win,
+                    app,
+                    args,
+                    target,
+                    control,
+                    field,
+                    existing,
+                    text,
+                    problem=problem,
+                )
+        elif has_existing:
+            return (
+                f"“{label}” already contains text in {win.Name}. I won't overwrite "
+                "existing content without explicit replacement intent; ask me to "
+                "replace it, or use visible Talon mode. "
+                + _BACKGROUND_PATTERN_HINTS
+            )
+    fg_before = _foreground_window()
+    if not fg_before:
+        return (
+            "Background Mode stopped: I couldn't verify the foreground window "
+            "before the background action, so I won't change anything. "
+            + _BACKGROUND_PATTERN_HINTS
+        )
+    try:
+        result = pattern.SetValue(text)
+    except Exception:  # noqa: BLE001
+        return "Background text entry failed, so I stopped."
+    if refusal := _background_focus_guard(win, fg_before):
+        return refusal
+    if not _pattern_ok(result):
+        return f"Windows didn't accept background text entry in {win.Name}, so I stopped."
+    if reason := _background_cancel():
+        return reason
+    _invalidate(win)
+    try:
+        fresh_control = _find_live_control(win, target) or control
+        fresh_pattern = _live_pattern(fresh_control, "value") or pattern
+        value = getattr(fresh_pattern, "Value", None)
+    except Exception:  # noqa: BLE001
+        value = None
+    if not isinstance(value, str):
+        return (
+            f"Windows accepted background input into {label}, but I couldn't verify "
+            "the resulting text, so please check the field."
+        )
+    if _norm_text(value) == _norm_text(text):
+        return f"Typed into {label} in the background and verified the resulting text."
+    return (
+        f"Windows accepted the background input into {label}, but the resulting "
+        "text did not match. Please check the field."
+    )
+
+def _background_scroll(win: Any, direction: str) -> str:
+    if reason := _background_cancel():
+        return reason
+    _fg_before, refusal = _background_mutation_guard(win, "scroll")
+    if refusal:
+        return refusal
+    best_pat = None
+    best_area = -1
+    best_name = ""
+    for control in _live_controls(win):
+        pattern = _live_pattern(control, "scroll")
+        if pattern is None:
+            continue
+        try:
+            if not bool(getattr(pattern, "VerticallyScrollable", False)):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        rect = getattr(control, "BoundingRectangle", None)
+        try:
+            area = (rect.right - rect.left) * (rect.bottom - rect.top)
+        except Exception:  # noqa: BLE001
+            area = 0
+        if area > best_area:
+            best_area, best_pat = area, pattern
+            best_name = (getattr(control, "Name", "") or "").strip()
+    if best_pat is None:
+        return (
+            "This window doesn't support background scrolling (no vertically "
+            "scrollable ScrollPattern). " + _BACKGROUND_PATTERN_HINTS
+        )
+    try:
+        before = getattr(best_pat, "VerticalScrollPercent", None)
+    except Exception:  # noqa: BLE001
+        before = None
+    amount = 0 if direction == "up" else 3  # LargeDecrement / LargeIncrement
+    fg_before, refusal = _background_mutation_guard(win, "scroll")
+    if refusal:
+        return refusal
+    try:
+        result = best_pat.Scroll(2, amount)  # NoAmount horizontally
+    except Exception:  # noqa: BLE001
+        return "Background scrolling failed, so I stopped."
+    if refusal := _background_focus_guard(win, fg_before):
+        return refusal
+    if not _pattern_ok(result):
+        return "Windows didn't scroll that window in the background, so I stopped."
+    if reason := _background_cancel():
+        return reason
+    _invalidate(win)
+    try:
+        after = getattr(best_pat, "VerticalScrollPercent", None)
+    except Exception:  # noqa: BLE001
+        after = None
+    label = best_name or win.Name
+    if before is not None and after is not None and abs(float(after) - float(before)) < 0.01:
+        return (
+            f"Scrolled {direction} in {win.Name} in the background using ScrollPattern "
+            f"(position stayed at {after})."
+        )
+    return f"Scrolled {direction} in {label} in the background using ScrollPattern."
+
+
+def _background_keys(win: Any, app: str, args: dict[str, Any]) -> str:
+    if reason := _background_cancel():
+        return reason
+    combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+    if combo in {"pageup", "scrollup", "up"}:
+        return _background_scroll(win, "up")
+    if combo in {"pagedown", "scrolldown", "down"}:
+        return _background_scroll(win, "down")
+    return (
+        "Background Mode can't send keyboard keys without taking focus. "
+        + _BACKGROUND_PATTERN_HINTS
+    )
+
+
 # -- tools -------------------------------------------------------------------------
+
+
+def _background_check(app: str) -> str:
+    """Local read-only UIA inspection. Never focus, launch, invoke or fall through."""
+    import uiautomation as auto
+
+    key = app.strip().casefold()
+    if not key or key in {"this", "active", "current"}:
+        return "Name a running app for the background check."
+    handles = _background_candidates(app)
+    if len(handles) != 1:
+        return (
+            "I need one visible window for that app. "
+            "Do you want to bring it forward? Say switch to followed by its name."
+        )
+    win = auto.ControlFromHandle(handles[0])
+    if not win or int(win.NativeWindowHandle) != handles[0]:
+        return "The background window disappeared, so I stopped."
+    controls = _snapshot(win, fresh=True)
+    if handles != _background_candidates(app):
+        return "The background window changed, so I stopped."
+    if not controls:
+        return "No accessible controls found. May I switch to that app?"
+    buttons = sum(el.type == "Button" for el in controls)
+    return f"{app} is open. I found {len(controls)} controls including {buttons} buttons."
 
 
 def run(name: str, args: dict[str, Any], said: str) -> Any:
@@ -1120,6 +2658,23 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     with auto.UIAutomationInitializerInThread():
         app = str(args.get("app", "") or "")
+        if name == "desktop_elements" and args.get("background_check") is True:
+            return _background_check(app)
+        if args.get("background"):
+            win, why = _background_window(app)
+            if win is None:
+                return why
+            if name == "desktop_elements":
+                return _background_elements(win, app, args)
+            if name == "desktop_click":
+                return _background_click(win, app, args)
+            if name == "desktop_type":
+                return _background_type(win, app, args)
+            if name == "desktop_keys":
+                return _background_keys(win, app, args)
+            return f"Background Mode doesn't support the {name.replace('_', ' ')} tool."
+        if problem := _target_problem(app):
+            return problem
         if name == "desktop_keys":
             combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
             if combo in _RISKY_KEYS:
@@ -1144,10 +2699,39 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 settled[:120] if settled is not None else _elements(win)
             )
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
-            page = {"window": win.Name, "elements": items}
+            token = _register_window_token(win)
+            page: dict[str, Any] = {"window": win.Name, "elements": items}
+            if token:
+                page["target"] = token
             if rich:
-                if focused := _focused_info():
+                if win.NativeWindowHandle == _front() and (
+                    focused := _focused_for_window(win)
+                ):
                     page["focused"] = focused
+                disabled = [
+                    f"#{i} {e.type} {e.name[:60]}"
+                    for i, e in enumerate(shown, 1)
+                    if not e.enabled
+                ]
+                if disabled:
+                    page["disabled"] = disabled
+                details = []
+                for i, e in enumerate(shown, 1):
+                    bits = [f"{i}:"]
+                    if e.eid:
+                        bits.append(e.eid)
+                    if e.region:
+                        bits.append(e.region)
+                    if e.actions:
+                        bits.append("actions=" + ",".join(e.actions))
+                    if not e.enabled:
+                        bits.append("disabled")
+                    if e.offscreen:
+                        bits.append("offscreen")
+                    if len(bits) > 1:
+                        details.append(" ".join(bits))
+                if details:
+                    page["details"] = details
                 if dialogs := sorted(_visible_dialogs(win)):
                     page["dialogs"] = dialogs
             if texts := _texts(win, limit=25 if rich else 15, browser=rich):
@@ -1160,20 +2744,31 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 if ctrl is None:
                     return why
                 target = ctrl.name
+            elif args.get("element_id"):
+                ctrl, why = _el_by_id(win, args["element_id"])
+                if ctrl is None:
+                    return why
+                target = ctrl.name
             else:
                 target = str(args.get("name", "")).strip()[:100]
-                ctrl = _find(win, target) if target else None
+                ctrl, why = _find_checked(win, target) if target else (None, "")
+                if ctrl is None and why:
+                    return why
             if ctrl is None:
                 return (
                     f"I couldn't find “{target}” in {win.Name}. Try desktop_elements to see "
                     "what's there, or desktop_point to find it by sight."
                 )
+            if not ctrl.enabled:
+                return f"“{ctrl.name or target}” is disabled, so I won't click it."
             payload = {
                 "name": ctrl.name,
                 "app": app,
                 "at": [ctrl.x, ctrl.y],
                 "target_type": ctrl.type,
                 "target_password": ctrl.password,
+                "target_enabled": ctrl.enabled,
+                "target_eid": ctrl.eid,
                 "hwnd": win.NativeWindowHandle,
                 "double": bool(args.get("double")),
                 "right": bool(args.get("right")),
@@ -1193,10 +2788,15 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return _point(win, app, args)
 
         if name == "desktop_type":
-            text, field = (
-                str(args.get("text", ""))[:2000],
-                str(args.get("field", "") or "").strip(),
-            )
+            raw_text = args.get("text", "")
+            text = "" if raw_text is None else str(raw_text)
+            if len(text) > _BACKGROUND_TEXT_LIMIT:
+                return (
+                    f"That text is {len(text)} characters; desktop text entry is "
+                    f"limited to {_BACKGROUND_TEXT_LIMIT} characters and I won't "
+                    "truncate it. Split the text or use another method."
+                )
+            field = str(args.get("field", "") or "").strip()
             if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
                 return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
@@ -1204,12 +2804,21 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 if ctrl is None:
                     return why
                 field = ctrl.name
+            elif args.get("element_id"):
+                ctrl, why = _el_by_id(win, args["element_id"])
+                if ctrl is None:
+                    return why
+                field = ctrl.name
             elif field:
-                ctrl = _find(win, field)
+                ctrl, why = _find_checked(win, field)
+                if ctrl is None and why:
+                    return why
             expected = None
             if field:
                 if ctrl is None:
                     return f"I couldn't find a field called {field} in {win.Name}."
+                if not ctrl.enabled:
+                    return f"“{ctrl.name or field}” is disabled, so I won't type into it."
                 if ctrl.password:
                     return "That's a password field, so I won't type into it. Please type it yourself."
                 if not focus(win.NativeWindowHandle):
@@ -1277,6 +2886,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             before_value = field_value()
             if reason := type_text(text, win.NativeWindowHandle, expected, same_field):
                 return reason
+            _invalidate(win)
             if before_value == "" and same_field():
                 after_value = field_value()
                 if after_value is not None:
@@ -1294,7 +2904,21 @@ def execute(action: str, args: dict[str, Any]) -> str:
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
-        win = _window(args.get("app", ""))
+        app = str(args.get("app", "") or "")
+        if args.get("background"):
+            win, why = _background_window(app)
+            if win is None:
+                return why
+            if action == "click":
+                return _background_click(win, app, args, confirmed=True)
+            if action == "type":
+                return _background_type(win, app, args, confirmed=True)
+            if action == "keys":
+                return _background_keys(win, app, args)
+            return f"Background Mode doesn't support {action}."
+        if problem := _target_problem(app):
+            return problem
+        win = _window(app)
         if action == "keys":
             if win is None:
                 return "The target window is gone, so I stopped."
@@ -1302,6 +2926,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 return f"Windows wouldn't let me focus {win.Name}."
             if reason := press(args["keys"], win.NativeWindowHandle):
                 return reason
+            _invalidate(win)
             return f"Pressed {args['keys']} in {win.Name}."
         if action == "click":
             if win is None:
@@ -1314,14 +2939,20 @@ def execute(action: str, args: dict[str, Any]) -> str:
                     args.get("target_type", ""),
                     *args["at"],
                     bool(args.get("target_password")),
+                    eid=str(args.get("target_eid", "") or ""),
+                    enabled=bool(args.get("target_enabled", True)),
                 )
             else:  # after a "yes": find it again, it may have moved
-                ctrl = _find(win, args["name"])
+                ctrl, why = _find_checked(win, args["name"])
+                if ctrl is None and why:
+                    return why
             if ctrl is None:
                 return f"“{args['name']}” is no longer there."
+            if not ctrl.enabled:
+                return f"“{ctrl.name or args['name']}” is disabled, so I won't click it."
             # Talon mode (GLIDE) reads the screen again itself: no checking here,
             # which took ~0.8 s a click.
-            before = [] if GLIDE else [e.name for e in _snapshot(win)]
+            before = () if GLIDE else _structure_sig(_snapshot(win))
             dialogs = _dialogs(win)
             if not focus(win.NativeWindowHandle):
                 return f"Windows wouldn't let me focus {win.Name}."
@@ -1334,6 +2965,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 validate=(lambda: _target_at(ctrl)) if ctrl.type else None,
             ):
                 return reason
+            _invalidate(win)
             label = args["name"]
             # Say whether it worked, so the brain doesn't report "done" on a click
             # that did nothing. Look a few times: GitHub swaps pages after ~1-2 s.
@@ -1341,7 +2973,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
             changed = False
             for _ in range(0 if GLIDE else 5):
                 time.sleep(0.5)
-                changed = [e.name for e in _snapshot(win, fresh=True)] != before
+                changed = _structure_sig(_snapshot(win, fresh=True)) != before
                 if changed:
                     break
             new = _dialogs(win) - dialogs

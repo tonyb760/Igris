@@ -111,6 +111,8 @@ def test_desktop_elements_rich_context_includes_text_focus_and_dialogs(monkeypat
     )
     seen = {}
 
+    monkeypatch.setattr(d, "_front", lambda: 5)
+
     def fake_texts(w, limit=15, browser=False):
         seen["browser"] = browser
         return ["Search results for Igris"]
@@ -164,3 +166,14 @@ def test_desktop_elements_settle_uses_settled_window(monkeypatch):
     got = d.run("desktop_elements", {"app": "", "settle": True, "rich": True}, "")
     assert got["page"]["window"] == "Save As"
     assert got["page"]["elements"] == ["#1 Button Save"]  # reuses settle snapshot
+
+
+def test_ambiguous_buttons_require_number(monkeypatch):
+    rows = [d._El("Save", "Button", x, 5, False) for x in (10, 110)]
+    monkeypatch.setattr(d, "_snapshot", lambda w, fresh=False: rows)
+    win = types.SimpleNamespace(NativeWindowHandle=637)
+    monkeypatch.setitem(d._SHOWN, 637, rows)
+    assert d._find(win, "Save") is None
+    assert d._numbered(win, 2)[0] == rows[1]
+    rows.append(d._El("Save", "Button", 112, 6, False))
+    assert d._numbered(win, 2)[0] is None

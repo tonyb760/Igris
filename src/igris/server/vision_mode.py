@@ -73,17 +73,25 @@ DOWN_FOR = (
 
 
 def look(
-    image: str, question: str, prompt: str = "", local: bool = True, prefer: str = ""
+    image: str,
+    question: str,
+    prompt: str = "",
+    local: bool = True,
+    prefer: str = "",
+    allow_cloud: bool = True,
 ) -> str:
     """What the camera shows, answering the question. Cloud first, then local.
     *prompt* replaces the webcam prompt (desktop pointing); *local* = False skips
-    the small local model, which can't point; *prefer* tries that model first."""
+    the small local model, which can't point; *prefer* tries that model first;
+    *allow_cloud* = False keeps the image on this machine (local model only)."""
     from igris.server.cloud_router import _load_keys
 
     b64 = jpeg_b64(image)
     text = prompt or PROMPT.format(q=question.strip()[:400] or "What do you see?")
-    keys = _load_keys()
+    keys = _load_keys() if allow_cloud else {}
     for base, key_name, model in sorted(CLOUD, key=lambda c: prefer not in c[2]):
+        if not allow_cloud:
+            break
         key = keys.get(key_name) or os.environ.get(key_name)
         if not key or time.time() - _DOWN.get(model, 0) < DOWN_FOR:
             continue
