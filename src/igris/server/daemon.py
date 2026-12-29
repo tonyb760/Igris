@@ -47,6 +47,16 @@ def run_server(app: Any, *, host: str, port: int, log_level: str = "info") -> No
         uvicorn.Config(app, host=host, port=port, log_level=log_level)
     )
     _active_server = server
+    if os.environ.pop("IGRIS_DESKTOP_EXIT_PIPE", "") == "1":
+        import sys
+        import threading
+
+        def watch_exit() -> None:
+            # The desktop closes its private pipe on exit.
+            if sys.stdin.buffer.read(1) == b"":
+                server.should_exit = True
+
+        threading.Thread(target=watch_exit, daemon=True).start()
     try:
         server.run()
     finally:
