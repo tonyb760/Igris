@@ -2465,6 +2465,8 @@ class IgrisApp:
             fails += 1
             log.warning("Igris server health check failed (%d/3)", fails)
             if fails >= 3:
+                if self._quitting:  # Quit may have begun during the health probe.
+                    return
                 fails = 0
                 log.warning("Igris server unhealthy for 30s; restarting it")
                 try:
