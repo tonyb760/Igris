@@ -56,3 +56,12 @@ def test_isolated_installer_requires_safe_separate_paths(tmp_path):
         ).returncode
         == 0
     )
+
+
+def test_installer_enforces_desktop_lock():
+    root = Path(__file__).resolve().parents[2]
+    assert (root / "uv.lock").is_file()
+    script = (root / "scripts/install/Install-Igris.ps1").read_text(
+        encoding="utf-8-sig"
+    )
+    assert '$uvArgs = @("sync", "--locked", "--python", "3.12"' in script
