@@ -636,7 +636,7 @@ if ($needsSync) {
         $uvOut = Join-Path $ConfigDir "install-uv.log"
         $uvErr = Join-Path $ConfigDir "install-uv.err.log"
         Write-InstallLog ("Running uv sync | PS64=$([Environment]::Is64BitProcess) | " + $uv)
-        $uvArgs = @("sync", "--python", "3.12", "--extra", "desktop", "--extra", "voice", "--extra", "igris-desktop", "--extra", "browser")
+        $uvArgs = @("sync", "--locked", "--python", "3.12", "--extra", "desktop", "--extra", "voice", "--extra", "igris-desktop", "--extra", "browser")
         if ($versionChanged) { $uvArgs += @("--reinstall-package", "igris") }
         $prevPretend = $env:SETUPTOOLS_SCM_PRETEND_VERSION
         if ($AppVersion) { $env:SETUPTOOLS_SCM_PRETEND_VERSION = $AppVersion }
