@@ -1989,6 +1989,19 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
     """
     from igris.server import profiles as _profiles
 
+    if conv == "hud-temporary":
+        # No tool loop, recall, draft approvals, action logging or recent steps.
+        yield _chat_text(
+            [
+                {
+                    "role": "system",
+                    "content": "Temporary chat. No tools or stored memory are available. Never claim an action was performed.",
+                },
+                *messages,
+            ]
+        )
+        return
+
     _ACTIVE_PROFILE[conv] = _profiles.resolve(profile)
     messages = [
         {**m, "content": _fix_heard(m["content"])}
@@ -2003,7 +2016,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
     from igris.server import assistant_tools
 
     if assistant_tools.is_own_echo(last):  # the mic caught Igris (either app)
-        logger.info("Ignored Igris's own voice: %s", last[:80])
+        logger.info("Assistant context processed")
         return
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:
@@ -2081,7 +2094,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]], profile: str | None 
         live = None
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
         yield {"type": "effort", "level": "normal", "round": 0}
-        logger.warning("igris prefetch -> %s", live[:160].replace("\n", " "))
+        logger.warning("Assistant context processed")
         convo.append(
             {
                 "role": "system",
@@ -2403,6 +2416,39 @@ def igris_apps(request: Request, day: str = "today") -> dict[str, Any]:
     return app_tracker.usage(day, 5)
 
 
+class ProjectFactRequest(BaseModel):
+    project: str = Field(min_length=1, max_length=64)
+    action: str = "list"
+    ident: str = Field(default="", max_length=32)
+    fact: str = Field(default="", max_length=300)
+    days: int = 30
+
+
+@igris_router.post("/v1/igris/project-facts")
+def manage_project_facts(request: Request, body: ProjectFactRequest):
+    from igris import owner_lock, phone_link
+    from igris.server import assistant_tools, permissions
+
+    _check(request, json_body=True)
+    if not phone_link.is_local(request.headers) or (
+        owner_lock.locked() and not owner_lock.owner_ok.get()
+    ):
+        raise HTTPException(403, "Local owner access required.")
+    required = {"recall"}
+    if body.action == "save":
+        required.add("remember")
+    elif body.action == "forget":
+        required.add("forget")
+    if any(permissions.policy(name) != "allow" for name in required):
+        raise HTTPException(403, "Memory access restricted by Permission Center.")
+    try:
+        return assistant_tools.project_facts(
+            body.project, body.action, body.ident, body.fact, body.days
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @igris_router.post("/v1/igris/reply")
 def igris_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
@@ -2447,7 +2493,7 @@ def igris_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespons
                 seen = vision_mode.look(req.image, str(last))
                 if req.events:
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
-                logger.info("Vision mode saw: %s", seen[:160])
+                logger.info("Assistant context processed")
                 messages = vision_mode.with_view(messages, seen)
             for item in reply_events(
                 req.conversation_id, messages, profile=req.profile

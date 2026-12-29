@@ -11,6 +11,7 @@ browser to leak data to an attacker's URL.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
@@ -195,6 +196,15 @@ _ALIASES = {
 # -- helpers -------------------------------------------------------------------
 
 
+def _notepad_path() -> str:
+    """Resolve the Windows launcher independently of PATH and app aliases."""
+    folder = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(folder, len(folder))
+    if not 0 < length < len(folder):
+        raise OSError("Could not locate the Windows system directory")
+    return str(Path(folder.value) / "notepad.exe")
+
+
 def _start_menu_shortcuts() -> dict[str, Path]:
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData"))
@@ -207,6 +217,135 @@ def _start_menu_shortcuts() -> dict[str, Path]:
             for lnk in root.rglob("*.lnk"):
                 found.setdefault(lnk.stem.lower(), lnk)
     return found
+
+
+def _app_name(label: str) -> str:
+    """Compare display names across punctuation, spaces and common app suffixes."""
+    return " ".join(re.findall(r"[^\W_]+", label.casefold().removesuffix(".exe")))
+
+
+def _registered_apps() -> dict[str, Path]:
+    """Only Windows App Paths entries pointing to an existing absolute executable."""
+    import winreg
+
+    found = {}
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                root = winreg.OpenKey(
+                    hive,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+                    0,
+                    winreg.KEY_READ | view,
+                )
+            except OSError:
+                continue
+            with root:
+                for index in range(winreg.QueryInfoKey(root)[0]):
+                    try:
+                        name = winreg.EnumKey(root, index)
+                        if not name.lower().endswith(".exe"):
+                            continue
+                        with winreg.OpenKey(root, name) as subkey:
+                            raw, kind = winreg.QueryValueEx(subkey, None)
+                        if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                            continue
+                        path = Path(os.path.expandvars(raw.strip('"')))
+                        if (
+                            path.is_absolute()
+                            and path.suffix.lower() == ".exe"
+                            and path.is_file()
+                        ):
+                            found.setdefault(name[:-4].lower(), path)
+                    except (OSError, ValueError):
+                        continue
+    return found
+
+
+def _shell_apps() -> dict[str, str]:
+    """Ask the Windows shell for desktop and packaged apps, including Store apps."""
+    import comtypes
+    from comtypes.client import CreateObject
+
+    comtypes.CoInitialize()
+    try:
+        shell = CreateObject("Shell.Application", dynamic=True)
+        items = shell.NameSpace("shell:AppsFolder").Items()
+        apps = {}
+        for i in range(items.Count):
+            item = items.Item(i)
+            name, ident = item.Name, item.Path
+            if name and ident and re.fullmatch(r"[\w.!{}@+-]+", ident):
+                apps.setdefault(name.lower(), "shell:AppsFolder\\" + ident)
+        return apps
+    finally:
+        comtypes.CoUninitialize()
+
+
+def _desktop_executables() -> dict[str, Path]:
+    """Include portable apps and plain executable links on the two desktops."""
+    import comtypes
+    from comtypes.client import CreateObject
+
+    comtypes.CoInitialize()
+    try:
+        shell = CreateObject("WScript.Shell", dynamic=True)
+        apps = {}
+        for folder in ("Desktop", "AllUsersDesktop"):
+            directory = Path(shell.SpecialFolders.Item(folder))
+            if not directory.is_absolute():
+                continue
+            for path in directory.glob("*"):
+                try:
+                    if path.suffix.lower() == ".lnk":
+                        link = shell.CreateShortcut(str(path))
+                        if link.Arguments:
+                            continue
+                        target = Path(link.TargetPath)
+                    else:
+                        target = path
+                    if (
+                        target.is_absolute()
+                        and target.suffix.lower() == ".exe"
+                        and target.is_file()
+                    ):
+                        apps.setdefault(path.stem.lower(), target)
+                except (OSError, ValueError, comtypes.COMError):
+                    continue
+        return apps
+    finally:
+        comtypes.CoUninitialize()
+
+
+def _installed_app(key: str, shortcuts: dict[str, Path]) -> tuple[str, str]:
+    """Prefer exact names, requiring a unique match before a partial launch."""
+    if key in shortcuts:
+        return key, str(shortcuts[key])
+    paths = _registered_apps() if os.name == "nt" else {}
+    apps = {**paths, **shortcuts}
+    if os.name == "nt":
+        from _ctypes import COMError
+
+        for discover in (_shell_apps, _desktop_executables):
+            try:
+                apps = {**discover(), **apps}
+            except (ImportError, OSError, AttributeError, COMError):
+                # Allow other Windows sources to work if a catalog is unavailable.
+                continue
+    if key in apps:
+        return key, str(apps[key])
+    query = _app_name(key)
+    exact = [label for label in apps if _app_name(label) == query]
+    matches = exact or [
+        label
+        for label in apps
+        if len(query) >= 3 and f" {query} " in f" {_app_name(label)} "
+    ]
+    if len(matches) == 1:
+        return matches[0], str(apps[matches[0]])
+    if matches:
+        return "", "Which app do you mean? " + ", ".join(sorted(matches)[:6]) + "?"
+    return "", "I couldn't find that installed app. Try its Windows display name."
 
 
 def _match_processes(name: str) -> list[psutil.Process]:
@@ -296,6 +435,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         key = re.sub(
             r"^(the|my)\s+|\s+(browser|app|application|program)$", "", target.lower()
         ).strip()
+        if not _app_name(key) or any(c in target for c in r'\/:|"<>*?'):
+            return "I couldn't identify an application. Use its display name."
+        key = key.removesuffix(".exe")
         # Already open? Bring it forward rather than start one more copy each time.
         if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
             hwnd := _running(key)
@@ -308,16 +450,31 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if key in _ALIASES:
             if reason := input_cancel_reason():
                 return reason
-            os.startfile(_ALIASES[key])  # noqa: S606 -- fixed allow-list target
-            return f"Opened {target}."
-        lnks = _start_menu_shortcuts()
-        hit = lnks.get(key) or next((p for n, p in lnks.items() if key in n), None)
-        if hit:
-            if reason := input_cancel_reason():
-                return reason
-            os.startfile(str(hit))  # noqa: S606 -- a Start Menu shortcut
-            return f"Opened {hit.stem}."
-        return f"I couldn't find an app called {target} in the Start Menu."
+            if key == "notepad":
+                try:
+                    os.startfile(_notepad_path())  # noqa: S606
+                except OSError:
+                    return "Tool failed: Windows could not open Notepad. Check its installation and permissions."
+                return f"Opened {target}."
+            try:
+                os.startfile(_ALIASES[key])  # noqa: S606 -- fixed allow-list target
+            except FileNotFoundError:
+                # An alias can be missing even when a Store installation exists.
+                pass
+            except OSError:
+                return "Tool failed: Windows refused to launch this app."
+            else:
+                return f"Opened {target}."
+        label, launch = _installed_app(key, _start_menu_shortcuts())
+        if not label:
+            return launch
+        if reason := input_cancel_reason():
+            return reason
+        try:
+            os.startfile(launch)  # noqa: S606 -- target comes from Windows registration
+        except OSError:
+            return "Tool failed: Windows could not open that application."
+        return f"Opened {label}."
 
     if name == "open_website":
         from igris.server.pilot_mode import input_cancel_reason
