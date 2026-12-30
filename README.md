@@ -45,8 +45,6 @@ With **Kokoro Heart narration** and a spoken reply from Igris, follow a fictiona
 | 🎙️ **Experimental streaming voice** | Streaming execution and interruption have automated coverage. Live microphone qualification is deferred. |
 | 🚀 **Guided onboarding** | Hardware checks, provider selection and voice setup. |
 
-The standard installer and v1.0.6 upgrade have not yet been qualified in a clean Windows environment. The owner accepted the residual risk from the open [Pillow ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Application review found no direct ImageMath usage.
-
 ## ✨ What's New in v1.0.6
 
 [Igris v1.0.6](https://github.com/tonyb760/Igris/releases/tag/v1.0.6) improves the speed and reliability of Native Talon desktop control.
