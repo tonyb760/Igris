@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- Universal AI Selection with protected-field checks and consent for cloud processing.
+- Windows Quick Actions with a searchable palette and configurable shortcuts.
+- Opt-in Contextual Memory with project facts, retention controls and temporary HUD conversations.
+- Guided first-run onboarding for hardware, provider and voice setup.
+- Experimental streaming voice execution, interruption and cancellation. Live microphone qualification is deferred.
+- Opt-in Talon Background Mode for supported Notepad and Calculator operations. Office, Chromium and unknown providers may be refused.
+
+### Improved
+
+- Native Talon window and control identification, action verification and direct navigation.
+- Desktop shutdown with bounded server cleanup and watchdog safeguards.
+- Windows setup now uses the approved dependency lockfile. Transformers was updated to address a security advisory.
+
+### Known limitations
+
+- The standard installer and v1.0.6 upgrade remain unqualified in a clean disposable Windows environment. The installer is unsigned.
+- First-use English Kokoro speech may download voice and language resources, including spaCy's `en_core_web_sm` package.
+- Pillow 13.0.0 has an open [ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The owner accepted the residual risk for this release. Application review found no direct ImageMath usage.
+
 ## [1.0.6] - 2026-12-24
 
 ### Improved
