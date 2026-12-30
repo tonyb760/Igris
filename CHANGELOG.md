@@ -117,7 +117,7 @@ once.
 
 - The HUD skipped speaking sentences written only in Hindi (Devanagari) script.
 
-## [1.1.0] - 2026-12-14 · Neural orb
+## Earlier development notes - 2026-12-14 · Neural orb
 
 ### Added
 

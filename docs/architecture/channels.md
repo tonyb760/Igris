@@ -187,6 +187,6 @@ After registration, the backend is discoverable via `ChannelRegistry.get("my_pla
 ## See Also
 
 - [User Guide: Channels](../user-guide/channels.md) -- how to use channels in practice
-- [API Reference: Channels](../api-reference/igris/channels/index.md) -- complete class and type signatures
+- [Channels source](../../src/igris/channels/__init__.py) -- channel package exports and implementation
 - [Architecture: Overview](overview.md) -- where channels fit in the overall system
 - [Architecture: Design Principles](design-principles.md) -- registry pattern and ABC conventions

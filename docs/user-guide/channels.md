@@ -641,6 +641,6 @@ assistant_has_own_number = false
 ## See Also
 
 - [Architecture: Channels](../architecture/channels.md) -- listener loop internals and channel design
-- [API Reference: Channels](../api-reference/igris/channels/index.md) -- full class and type signatures
+- [Channels source](../../src/igris/channels/__init__.py) -- channel package exports and implementation
 - [Getting Started: Configuration](../getting-started/configuration.md) -- full config reference
 - [User Guide: Agents](agents.md) -- agent system documentation
