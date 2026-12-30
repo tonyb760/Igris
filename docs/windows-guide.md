@@ -68,7 +68,7 @@ Drop `--group desktop-native` if Rust/MSVC Build Tools are not installed - every
 
 ### Windows installer details
 
-- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 22.22+ and npm 11.19+ are available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
+- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv sync --locked` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 22.22+ and npm 11.19+ are available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
 - `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Its **Voices** page selects voice packs (English recommended is ticked; optional French, Spanish, Italian, German, Hindi and extra English packs can be enabled later in Settings > Voice). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.4`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
 - Uninstall with Windows Apps or `scripts\install\Uninstall-Igris.ps1`; it keeps `~/.igris` and `Documents\Knowledge Base` unless you pass `-PurgeData`.
 - Setup progress/errors are logged to `~/.igris/install.log` (and `install-uv.err.log` beside it).
@@ -97,7 +97,7 @@ uv run igris gui
 
 Then open **http://localhost:5173/igris**.
 
-**Talk to it:** say **"Igris"**, then your question - or click the core in the HUD. On first start, Igris asks you to read three short sentences to learn your voice (Settings → Your voice).
+**Talk to it:** say **"Igris"**, then your question - or click the core in the HUD. Voice enrollment is available in the Access panel.
 
 > Only one listener runs at a time. While the HUD tab's mic is on, the floating orb pauses itself so you are not answered twice. Turn the HUD mic off and the orb resumes after a few seconds.
 
