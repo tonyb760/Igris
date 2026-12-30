@@ -25,7 +25,7 @@ Then launch **Igris** from the Start Menu/Desktop (or double-click **`Start Igri
 
 > **"Igris, what's the weather?"** … then **"Igris, add a task to call Mom at 7."**
 
-On first start Igris asks you to read three short sentences to learn your voice. Full manual install, requirements, brain setup and troubleshooting are in the sections below.
+On first start, the setup tour guides you through the available hardware, provider and voice choices. Voice enrollment is available in the Access panel. Full manual install, requirements, brain setup and troubleshooting are in the sections below.
 
 
 
@@ -68,7 +68,7 @@ Drop `--group desktop-native` if Rust/MSVC Build Tools are not installed - every
 
 ### Windows installer details
 
-- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 22.22+ and npm 11.19+ are available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
+- `scripts\install\Install-Igris.ps1` installs Igris under `%LOCALAPPDATA%\Programs\Igris`: copies the app, installs `uv` automatically if missing (official astral.sh user installer), creates `.venv` with `uv sync --locked` (desktop, voice, desktop tray and browser extras), applies the chosen voice packs (writing `~/.igris/voice.json` and pre-downloading selected Kokoro voice files; existing voice/language preferences are kept on upgrades), rebuilds the HUD with `npm` when Node.js 22.22+ and npm 11.19+ are available or uses the bundled static HUD otherwise, creates `Documents\Knowledge Base`, asks for the AI brains, saves everything in `~/.igris/cloud-keys.env` (timestamped backup, unrelated keys kept), creates Start Menu/Desktop shortcuts, optional Start with Windows, and launches.
 - `scripts\install\build_installer.ps1` + `igris.iss` build the Inno Setup `IgrisSetup.exe` wizard (Inno Setup 6; per-user installs under `%LOCALAPPDATA%\Programs\Inno Setup 6` are detected). Its **AI Brains** page is a scrollable checklist; each ticked provider gets its own key/model page (Custom also asks for Base URL). Its **Voices** page selects voice packs (English recommended is ticked; optional French, Spanish, Italian, German, Hindi and extra English packs can be enabled later in Settings > Voice). Release builds pass `-Version <x.y.z>` so the installer hands that version to `uv sync` and installed copies report the tagged version (for example `1.0.4`) instead of `0.0.0+unknown`. Builds are unsigned unless `-CertificateThumbprint <sha1>` is passed with a trusted code-signing certificate in `Cert:\CurrentUser\My`; the current release is **unsigned**, so see the [latest release notes](https://github.com/tonyb760/Igris/releases/latest) for its SHA-256 and SmartScreen guidance.
 - Uninstall with Windows Apps or `scripts\install\Uninstall-Igris.ps1`; it keeps `~/.igris` and `Documents\Knowledge Base` unless you pass `-PurgeData`.
 - Setup progress/errors are logged to `~/.igris/install.log` (and `install-uv.err.log` beside it).
@@ -97,7 +97,7 @@ uv run igris gui
 
 Then open **http://localhost:5173/igris**.
 
-**Talk to it:** say **"Igris"**, then your question - or click the core in the HUD. On first start, Igris asks you to read three short sentences to learn your voice (Settings → Your voice).
+**Talk to it:** say **"Igris"**, then your question - or click the core in the HUD. Voice enrollment is available in the Access panel.
 
 > Only one listener runs at a time. While the HUD tab's mic is on, the floating orb pauses itself so you are not answered twice. Turn the HUD mic off and the orb resumes after a few seconds.
 
@@ -206,6 +206,8 @@ Voices are grouped into **voice packs**. The installer ticks **English - recomme
 | **Instant** | Browser/Edge Web Speech voices | Voices installed in Windows/Edge (US, UK, India English) |
 | **Private voice** | Offline Windows SAPI (desktop tray toggle) | Installed Windows SAPI voices |
 
+Kokoro requires internet access for its initial voice and language resources. First-use English speech may download the spaCy `en_core_web_sm` language package. Once the required resources are cached, Kokoro can synthesize offline.
+
 The Igris voice effect uses optional `scipy` when it is installed and falls back to pure numpy otherwise.
 
 ### Igris — Edge neural voices
@@ -281,6 +283,8 @@ The selected engine/voice/speed, language, call name, reply style, desktop recog
 
 Open the command-center sheet from the HUD's brain icon or with the keyboard. The gear icon opens **Settings** with **General** and **AI Models** tabs.
 
+Quick Actions provides a searchable palette for existing capabilities. Universal AI Selection can act on selected text after its shortcut is configured. Both shortcuts are configurable. See [project facts](project-facts.md) for local Contextual Memory and temporary HUD conversations. Background Talon actions are opt-in and limited to supported controls, including qualified Notepad and Calculator operations. Streaming voice execution remains experimental, with live microphone qualification deferred.
+
 | Key | Panel |
 |---|---|
 | `M` | Missions (tasks, goals, projects) |
@@ -309,7 +313,7 @@ Connector credentials follow the framework's `~/.igris/connectors/` layout: Goog
 
 ## Privacy and security
 
-- **Local by default:** wake word, speech-to-text, Voice ID and screen vision run on your PC; screenshots never leave it.
+- **Local by default:** wake word, speech-to-text, Voice ID and screen vision run on your PC. Cloud screenshot vision requires explicit opt-in.
 - **Secrets are redacted** (API keys, OTPs, card numbers) from tool results before they reach a cloud model.
 - **Your name stays local:** `IGRIS_CREATOR` is swapped in on your PC after the reply comes back.
 - **Side effects need your "yes":** sending email, power actions, moving files and similar are held until you confirm.

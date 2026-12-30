@@ -1,6 +1,6 @@
 # Igris launch kit
 
-Ready-to-post copy, demo storyboards and a free 7-day sharing plan for **Igris v1.0.4** — a local-first AI voice assistant for Windows 10/11.
+Historical launch copy, demo storyboards and a free 7-day sharing plan for **Igris v1.0.4** — a local-first AI voice assistant for Windows 10/11. Review and update the copy before using it for a newer release.
 
 - Repository: <https://github.com/tonyb760/Igris>
 - Download / releases: <https://github.com/tonyb760/Igris/releases/latest>
