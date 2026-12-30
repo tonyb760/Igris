@@ -25,7 +25,7 @@ Then launch **Igris** from the Start Menu/Desktop (or double-click **`Start Igri
 
 > **"Igris, what's the weather?"** … then **"Igris, add a task to call Mom at 7."**
 
-On first start Igris asks you to read three short sentences to learn your voice. Full manual install, requirements, brain setup and troubleshooting are in the sections below.
+On first start, the setup tour guides you through the available hardware, provider and voice choices. Voice enrollment is available in the Access panel. Full manual install, requirements, brain setup and troubleshooting are in the sections below.
 
 
 
@@ -206,6 +206,8 @@ Voices are grouped into **voice packs**. The installer ticks **English - recomme
 | **Instant** | Browser/Edge Web Speech voices | Voices installed in Windows/Edge (US, UK, India English) |
 | **Private voice** | Offline Windows SAPI (desktop tray toggle) | Installed Windows SAPI voices |
 
+Kokoro requires internet access for its initial voice and language resources. First-use English speech may download the spaCy `en_core_web_sm` language package. Once the required resources are cached, Kokoro can synthesize offline.
+
 The Igris voice effect uses optional `scipy` when it is installed and falls back to pure numpy otherwise.
 
 ### Igris — Edge neural voices
@@ -281,6 +283,8 @@ The selected engine/voice/speed, language, call name, reply style, desktop recog
 
 Open the command-center sheet from the HUD's brain icon or with the keyboard. The gear icon opens **Settings** with **General** and **AI Models** tabs.
 
+Quick Actions provides a searchable palette for existing capabilities. Universal AI Selection can act on selected text after its shortcut is configured. Both shortcuts are configurable. See [project facts](project-facts.md) for local Contextual Memory and temporary HUD conversations. Background Talon actions are opt-in and limited to supported controls, including qualified Notepad and Calculator operations. Streaming voice execution remains experimental, with live microphone qualification deferred.
+
 | Key | Panel |
 |---|---|
 | `M` | Missions (tasks, goals, projects) |
@@ -309,7 +313,7 @@ Connector credentials follow the framework's `~/.igris/connectors/` layout: Goog
 
 ## Privacy and security
 
-- **Local by default:** wake word, speech-to-text, Voice ID and screen vision run on your PC; screenshots never leave it.
+- **Local by default:** wake word, speech-to-text, Voice ID and screen vision run on your PC. Cloud screenshot vision requires explicit opt-in.
 - **Secrets are redacted** (API keys, OTPs, card numbers) from tool results before they reach a cloud model.
 - **Your name stays local:** `IGRIS_CREATOR` is swapped in on your PC after the reply comes back.
 - **Side effects need your "yes":** sending email, power actions, moving files and similar are held until you confirm.
