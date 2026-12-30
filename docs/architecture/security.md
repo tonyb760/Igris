@@ -207,5 +207,5 @@ The default path is `~/.igris/audit.db`, configurable via `security.audit_log_pa
 ## See Also
 
 - [User Guide: Security](../user-guide/security.md) — how to configure and use the security system
-- [API Reference: Security](../api-reference/igris/security/index.md) — complete class and function signatures
+- [Security source](../../src/igris/security/__init__.py) — security package exports and implementation
 - [Architecture: Query Flow](query-flow.md) — where security sits in the overall request lifecycle

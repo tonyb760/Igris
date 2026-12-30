@@ -533,6 +533,6 @@ See [Data Boundary Scan](data-boundary-scan.md) for the application config diagn
 
 - [Data Boundary Scan](data-boundary-scan.md) — application config and local-store diagnostic (`igris scan --data-boundaries`)
 - [Architecture: Security](../architecture/security.md) — pipeline design, event flow, and file policy integration
-- [API Reference: Security](../api-reference/igris/security/index.md) — full class and function signatures
+- [Security source](../../src/igris/security/__init__.py) — security package exports and implementation
 - [Tools](tools.md) — how `FileReadTool` uses file policy
 - [Configuration](../getting-started/configuration.md) — full config reference
