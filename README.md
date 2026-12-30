@@ -30,6 +30,23 @@ With **Kokoro Heart narration** and a spoken reply from Igris, follow a fictiona
 
 **v1.0.4 archive** · [57-second launch video](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.mp4) · [26-second quick demo](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-GitHub-Demo.mp4) · [Captions](https://github.com/tonyb760/Igris/releases/download/v1.0.4/Igris-Flagship-Launch.srt)
 
+## ✨ What's New in v1.1.0
+
+[Release notes](https://github.com/tonyb760/Igris/releases/tag/v1.1.0) · [Download the Windows installer](https://github.com/tonyb760/Igris/releases/download/v1.1.0/IgrisSetup.exe)
+
+| Feature | What's new |
+| --- | --- |
+| 📝 **Universal AI Selection** | Work with selected text using protected-field checks and cloud consent. |
+| ⚡ **Quick Actions** | Access existing capabilities through a searchable palette and configurable shortcuts. |
+| 🧠 **Contextual Memory** | Save, review, edit and forget local project facts with retention controls. |
+| 💬 **Temporary Conversations** | Use temporary HUD chats without saved-fact recall or shared history. |
+| 🖱️ **Native Talon** | Improved window and control identification and direct navigation. |
+| 🪟 **Background Mode** | Opt-in actions on supported Notepad and Calculator controls. Office, Chromium and unknown providers may be refused. |
+| 🎙️ **Experimental streaming voice** | Streaming execution and interruption have automated coverage. Live microphone qualification is deferred. |
+| 🚀 **Guided onboarding** | Hardware checks, provider selection and voice setup. |
+
+The standard installer and v1.0.6 upgrade have not yet been qualified in a clean Windows environment. The owner accepted the residual risk from the open [Pillow ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Application review found no direct ImageMath usage.
+
 ## ✨ What's New in v1.0.6
 
 [Igris v1.0.6](https://github.com/tonyb760/Igris/releases/tag/v1.0.6) improves the speed and reliability of Native Talon desktop control.
@@ -222,6 +239,8 @@ Choose from **42 voice presets across six languages**. In **Settings → Voice**
 | Italian | Sara, Nicola |
 
 </details>
+
+Kokoro requires internet access for initial voice and language resources. First use of English speech may download the spaCy `en_core_web_sm` language package. Cached Kokoro resources can then be used offline.
 
 [Configure speech recognition, voice IDs and language packs](docs/windows-guide.md#voices)
 
